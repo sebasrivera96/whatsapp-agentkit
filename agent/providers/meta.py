@@ -103,7 +103,6 @@ class ProveedorMeta(ProveedorWhatsApp):
                         telefono=msg.get("from", ""),
                         texto=texto,
                         mensaje_id=msg.get("id", ""),
-                        es_propio=False,  # Meta solo envía mensajes entrantes
                     ))
         return mensajes
 

@@ -6,8 +6,6 @@ Define la interfaz común que todos los proveedores de WhatsApp deben implementa
 Esto permite cambiar de proveedor sin modificar el resto del código.
 """
 
-import os
-import hmac
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from fastapi import Request
@@ -19,7 +17,6 @@ class MensajeEntrante:
     telefono: str       # Número del remitente
     texto: str          # Contenido del mensaje
     mensaje_id: str     # ID único del mensaje
-    es_propio: bool     # True si lo envió el agente (se ignora)
 
 
 class ProveedorWhatsApp(ABC):
@@ -36,25 +33,18 @@ class ProveedorWhatsApp(ABC):
         ...
 
     async def validar_webhook(self, request: Request) -> dict | int | str | None:
-        """Verificación GET del webhook (solo Meta la requiere). Retorna respuesta o None."""
+        """Verificación GET del webhook. Retorna la respuesta o None si no aplica."""
         return None
 
+    @abstractmethod
     def secretos_requeridos(self) -> list[str]:
         """
         Variables de entorno sin las cuales el webhook queda sin autenticar.
         main.py se niega a arrancar en producción si falta alguna (fail-closed).
         """
-        return ["WEBHOOK_SECRET"]
+        ...
 
+    @abstractmethod
     async def webhook_autorizado(self, request: Request) -> bool:
-        """
-        Verifica que el POST del webhook viene del proveedor y no de un tercero.
-        Por defecto usa un secreto compartido (WEBHOOK_SECRET) en el header
-        X-Webhook-Secret o en ?secret=...; si no está configurado, se omite.
-        Meta sobreescribe este método para validar su firma HMAC.
-        """
-        secreto = os.getenv("WEBHOOK_SECRET", "")
-        if not secreto:
-            return True  # no configurado → no se aplica
-        provisto = request.headers.get("X-Webhook-Secret") or request.query_params.get("secret", "")
-        return hmac.compare_digest(provisto, secreto)
+        """Verifica que el POST del webhook viene del proveedor y no de un tercero."""
+        ...

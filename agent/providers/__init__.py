@@ -1,26 +1,16 @@
-# agent/providers/__init__.py — Factory de proveedores
+# agent/providers/__init__.py — Proveedor de WhatsApp
 # Generado por AgentKit
 
 """
-Selecciona el proveedor de WhatsApp según la variable WHATSAPP_PROVIDER en .env.
+El bot usa únicamente la API oficial de WhatsApp (Meta Cloud API).
+La interfaz ProveedorWhatsApp (base.py) se conserva para aislar a main.py
+de los detalles de Meta (firma del webhook, formato del payload, envío).
 """
 
-import os
 from agent.providers.base import ProveedorWhatsApp
 
 
 def obtener_proveedor() -> ProveedorWhatsApp:
-    """Retorna el proveedor de WhatsApp configurado en .env."""
-    proveedor = os.getenv("WHATSAPP_PROVIDER", "whapi").lower()
-
-    if proveedor == "whapi":
-        from agent.providers.whapi import ProveedorWhapi
-        return ProveedorWhapi()
-    elif proveedor == "meta":
-        from agent.providers.meta import ProveedorMeta
-        return ProveedorMeta()
-    elif proveedor == "twilio":
-        from agent.providers.twilio import ProveedorTwilio
-        return ProveedorTwilio()
-    else:
-        raise ValueError(f"Proveedor no soportado: {proveedor}. Usa: whapi, meta, o twilio")
+    """Retorna el proveedor de WhatsApp (Meta Cloud API)."""
+    from agent.providers.meta import ProveedorMeta
+    return ProveedorMeta()

@@ -3,14 +3,13 @@
 
 """
 Servidor principal del agente de WhatsApp de Gonzalez Loredo Asesoría Patrimonial.
-Funciona con cualquier proveedor (Whapi, Meta, Twilio) gracias a la capa de providers.
+Usa la API oficial de WhatsApp (Meta Cloud API) a través de agent/providers/meta.py.
 La IA usa tool-use para consultar pólizas en SICAS y escalar a asesores cuando sea necesario.
 """
 
 import os
 import time
 import asyncio
-import hashlib
 import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, HTTPException
@@ -39,11 +38,6 @@ NUMEROS_AUTORIZADOS = {
     "5218111828879",
 }
 
-# Números de auto-chat: responde aunque el mensaje sea "from_me"
-SELF_CHAT_NUMEROS = {
-    "17378889040",
-}
-
 # Configuración de logging
 ENVIRONMENT = os.getenv("ENVIRONMENT", "development")
 log_level = logging.DEBUG if ENVIRONMENT == "development" else logging.INFO
@@ -61,13 +55,12 @@ PORT = int(os.getenv("PORT", 8000))
 # Número del asesor para notificaciones de escalación
 AGENT_WHATSAPP_NUMBER = os.getenv("AGENT_WHATSAPP_NUMBER", "")
 
-# La verificación del origen del webhook vive en cada proveedor
-# (proveedor.webhook_autorizado): Whapi usa WEBHOOK_SECRET, Meta la firma
-# X-Hub-Signature-256 con META_APP_SECRET.
+# El origen del webhook se verifica con la firma X-Hub-Signature-256
+# (proveedor.webhook_autorizado, usa META_APP_SECRET).
 #
 # Fail-closed (S1): en producción no se permite arrancar si faltan los secretos
-# que el proveedor necesita para autenticar el webhook. Sin esto, un despliegue
-# sin la variable quedaría con el webhook abierto sin que nadie se diera cuenta.
+# que autentican el webhook. Sin esto, un despliegue sin la variable quedaría
+# con el webhook abierto sin que nadie se diera cuenta.
 if ENVIRONMENT == "production":
     _faltantes = [v for v in proveedor.secretos_requeridos() if not os.getenv(v)]
     if _faltantes:
@@ -103,33 +96,6 @@ FORM_URLS = {
         "kyc_siniestro":       f"{_PUBLIC_URL}/forms/Mapfre/kyc_siniestro.pdf",
     },
 }
-
-# ── Cache anti-bucle: registra mensajes enviados por el bot ──────────────────
-_mensajes_enviados: dict[str, float] = {}
-_DEDUP_TTL = 60  # ignorar ecos durante 60 segundos
-
-
-def _msg_key(telefono: str, texto: str) -> str:
-    """Genera clave única para un par (teléfono, texto)."""
-    h = hashlib.md5(texto.encode()).hexdigest()
-    return f"{telefono}:{h}"
-
-
-def _registrar_enviado(telefono: str, texto: str):
-    """Registra un mensaje enviado por el bot para evitar procesarlo como eco."""
-    _mensajes_enviados[_msg_key(telefono, texto)] = time.time()
-    # Limpiar entradas viejas
-    ahora = time.time()
-    for k in list(_mensajes_enviados):
-        if ahora - _mensajes_enviados[k] > _DEDUP_TTL:
-            del _mensajes_enviados[k]
-
-
-def _es_eco(telefono: str, texto: str) -> bool:
-    """Retorna True si el mensaje fue enviado recientemente por el bot."""
-    ts = _mensajes_enviados.get(_msg_key(telefono, texto))
-    return ts is not None and time.time() - ts < _DEDUP_TTL
-
 
 # ── Dedup de mensajes entrantes por ID ───────────────────────────────────────
 # Meta reintenta el webhook si no respondemos rápido; sin esto, un mismo
@@ -184,7 +150,6 @@ async def lifespan(app: FastAPI):
         session_monitor_loop(
             manager=conversation_manager,
             send_message=proveedor.enviar_mensaje,
-            register_sent=_registrar_enviado,
             warning_message=warning_msg,
             close_message=close_msg,
         )
@@ -216,26 +181,15 @@ async def health_check():
 
 
 @app.get("/webhook")
-@app.get("/webhook/messages")
-@app.get("/webhook/messages/post")
 async def webhook_verificacion(request: Request):
-    """Verificación GET del webhook (requerido por Meta Cloud API, no-op para otros)."""
+    """Verificación GET del webhook (hub.challenge de Meta)."""
     resultado = await proveedor.validar_webhook(request)
     if resultado is not None:
         return PlainTextResponse(str(resultado))
     return {"status": "ok"}
 
 
-@app.post("/webhook/chats/post")
-@app.post("/webhook/statuses/post")
-async def webhook_eventos_ignorados(request: Request):
-    """Recibe eventos de Whapi que no requieren procesamiento (chats, statuses)."""
-    return {"status": "ok"}
-
-
 @app.post("/webhook")
-@app.post("/webhook/messages")
-@app.post("/webhook/messages/post")
 async def webhook_handler(request: Request):
     """
     Recibe mensajes de WhatsApp via el proveedor configurado.
@@ -243,7 +197,7 @@ async def webhook_handler(request: Request):
     """
     # Verificar origen del webhook antes de procesar nada
     if not await proveedor.webhook_autorizado(request):
-        logger.warning("Webhook rechazado: secreto inválido o ausente")
+        logger.warning("Webhook rechazado: firma inválida o ausente")
         raise HTTPException(status_code=401, detail="Unauthorized")
 
     # El parseo puede fallar con payloads malformados; en ese caso no hay nada
@@ -266,18 +220,8 @@ async def webhook_handler(request: Request):
                 logger.debug(f"Ignorado (duplicado): {msg.mensaje_id}")
                 continue
 
-            # Normalizar número de teléfono
-            numero_limpio = msg.telefono.replace("+", "").replace("@s.whatsapp.net", "").split("@")[0]
-
-            # Ignorar mensajes propios excepto auto-chat autorizado
-            if msg.es_propio and numero_limpio not in SELF_CHAT_NUMEROS:
-                logger.debug(f"Ignorado (from_me): {msg.telefono}")
-                continue
-
-            # Anti-bucle: ignorar ecos de mensajes que el bot envió
-            if _es_eco(msg.telefono, msg.texto):
-                logger.debug(f"Ignorado (eco detectado): {msg.telefono}")
-                continue
+            # Meta entrega el número solo con dígitos (código de país, sin +)
+            numero_limpio = msg.telefono
 
             # Verificar lista blanca
             if numero_limpio not in NUMEROS_AUTORIZADOS:
@@ -304,7 +248,6 @@ async def webhook_handler(request: Request):
             if state.mode == "paused":
                 if not state.paused_msg_sent:
                     state.paused_msg_sent = True
-                    _registrar_enviado(msg.telefono, PAUSED_MSG)
                     await proveedor.enviar_mensaje(msg.telefono, PAUSED_MSG)
                     continue
                 else:
@@ -317,7 +260,6 @@ async def webhook_handler(request: Request):
                         "Mientras tanto, he iniciado una nueva sesión para que pueda realizar otra consulta. "
                         "¿En qué le puedo ayudar?"
                     )
-                    _registrar_enviado(msg.telefono, reopen_msg)
                     await proveedor.enviar_mensaje(msg.telefono, reopen_msg)
 
             # Agregar mensaje del usuario al historial
@@ -332,9 +274,6 @@ async def webhook_handler(request: Request):
                 await proveedor.enviar_mensaje(AGENT_WHATSAPP_NUMBER, notif_asesor)
                 logger.info(f"Asesor notificado ({AGENT_WHATSAPP_NUMBER})")
                 logger.debug(f"Aviso al asesor: {msg_asesor}")
-
-            # Registrar en cache anti-bucle ANTES de enviar
-            _registrar_enviado(msg.telefono, respuesta)
 
             # Enviar respuesta al cliente
             await proveedor.enviar_mensaje(msg.telefono, respuesta)

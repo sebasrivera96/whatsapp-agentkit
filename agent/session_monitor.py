@@ -25,7 +25,6 @@ SWEEP_INTERVAL = 15     # revisar cada 15 segundos
 async def session_monitor_loop(
     manager: ConversationManager,
     send_message: Callable[[str, str], Awaitable[bool]],
-    register_sent: Callable[[str, str], None],
     warning_message: str,
     close_message: str,
 ):
@@ -35,7 +34,6 @@ async def session_monitor_loop(
     Args:
         manager: Gestor de conversaciones en memoria.
         send_message: Función async para enviar mensaje (proveedor.enviar_mensaje).
-        register_sent: Función para registrar mensaje en cache anti-eco.
         warning_message: Texto del aviso de inactividad.
         close_message: Texto del cierre por timeout.
     """
@@ -51,14 +49,12 @@ async def session_monitor_loop(
 
                 if idle >= CLOSE_TIMEOUT:
                     # Cerrar sesión por inactividad
-                    register_sent(state.chat_id, close_message)
                     await send_message(state.chat_id, close_message)
                     manager.close_session(state.phone)
                     logger.info(f"Sesión cerrada por inactividad: {state.phone}")
 
                 elif idle >= WARNING_TIMEOUT and not state.warning_sent:
                     # Enviar aviso de inactividad
-                    register_sent(state.chat_id, warning_message)
                     await send_message(state.chat_id, warning_message)
                     state.warning_sent = True
                     logger.info(f"Aviso de inactividad enviado: {state.phone}")

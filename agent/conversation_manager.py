@@ -22,7 +22,7 @@ class ConversationState:
     customer_context: dict | None = None   # {"id_cli": int, "nombre": str} una vez identificado
     last_activity: float = field(default_factory=time.time)
     sicas: SICASClient = field(repr=False, default=None)
-    chat_id: str = ""                      # ID raw del chat (ej: "528111828879@s.whatsapp.net")
+    chat_id: str = ""                      # Número al que se envía (ej: "528111828879")
     warning_sent: bool = False             # True si ya se envió aviso de inactividad
     paused_msg_sent: bool = False          # True si ya se envió el mensaje de "asesor notificado"
 
