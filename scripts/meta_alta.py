@@ -22,7 +22,7 @@ ENV = dotenv_values(Path(__file__).resolve().parent.parent / ".env")
 TOKEN = ENV.get("META_ACCESS_TOKEN") or sys.exit("Falta META_ACCESS_TOKEN en .env")
 VERSION = ENV.get("META_API_VERSION") or "v21.0"
 BASE = f"https://graph.facebook.com/{VERSION}"
-CUENTA_MENSAJES = "1702606288130438"
+CUENTA_MENSAJES = "1503107408335964"  # cuenta de producción (25-nov); la de prueba era 1702606288130438
 
 
 def llamar(metodo, ruta, datos=None):

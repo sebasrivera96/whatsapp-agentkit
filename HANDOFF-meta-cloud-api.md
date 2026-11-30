@@ -27,7 +27,39 @@ El bot **funciona de punta a punta con la API oficial de Meta** usando el **núm
 | Hosting de producción con Meta | ❌ pendiente (Whapi se abandonó el 4-nov; ver §4.2) |
 | Claves en `.env` local y Azure | ✅ rotadas en los dos (12-nov; Anthropic da 200, SICAS coincide) |
 
-> **▶ Para retomar (sesión del 20-nov):** el alta del número real (§5.3) está **bloqueada por el cupo de números del
+> **✅ 25/26-nov — número real dado de alta.** El error de cupo venía de intentar meter el +52 en la cuenta de
+> **prueba** (*Test Messaging Account* `1702606288130438`, cuyo número de prueba no se puede borrar). Se resolvió con
+> developers.facebook.com → app → Casos de uso → *Paso 2: Configuración de producción* → **Agregar número de teléfono**,
+> que creó una **cuenta de mensajes de producción** nueva y registró el número ahí:
+> - Cuenta de mensajes (WABA de producción): **`1503107408335964`** ("Gonzalez Loredo Asesoria Patrimonial")
+> - Phone Number ID: **`1402192192987581`** (`+52 1 81 2378 5486`), `CONNECTED`, `CLOUD_API`, código `VERIFIED`,
+>   nombre `AVAILABLE_WITHOUT_REVIEW`. **Sin PIN de dos pasos** (`is_pin_enabled: false`): pendiente ponerle uno.
+> - Límite sin verificar: 2 números por portafolio (20 al verificar).
+> - `backend-whatsapp` tiene asignadas la cuenta de WhatsApp y la de mensajes nuevas (acceso total); el permiso tardó
+>   unos minutos en propagarse. La app está en `1503107408335964/subscribed_apps` ✅.
+> - `.env` local: `META_PHONE_NUMBER_ID=1402192192987581`. `scripts/meta_alta.py` apunta a la cuenta nueva.
+> - ✅ (26-nov) **Azure actualizado:** secreto `meta-access-token` = token nuevo (comparado contra `.env`: igual),
+>   `META_PHONE_NUMBER_ID=1402192192987581`, revisión `wa-bot-test--0000007` (la `0000006` quedó desactivada).
+>   Probado de punta a punta con el número real desde `+1 737 888 9040`: Claude responde, `buscar_cliente` en SICAS,
+>   respuestas enviadas por Meta. `az` en la PC Windows: `az login --tenant 1757adc8-b1ab-426d-8d61-13a328891623`
+>   (pide MFA) y `$env:AZURE_EXTENSION_DIR="$HOME\.azure\cliextensions-wabot"` (ahí está `containerapp`; la carpeta
+>   normal tiene la extensión `azure-devops` rota del trabajo).
+> - ⚠️ Uvicorn registra la query string: un `GET /webhook?hub.verify_token=…` de prueba dejó el `META_VERIFY_TOKEN`
+>   en Log Analytics. Riesgo bajo (solo sirve para verificar la Callback URL); rotarlo si se quiere.
+> - Pendiente: `IDDocto=6230` devolvió 0 archivos (ver investigación de documentos SICAS).
+>
+> **✅ Decisión (26-nov): producción en Railway** (proyecto `celebrated-serenity`, servicio `whatsapp-agentkit`).
+> Fly.io descartado. Ver §5.7 para el conflicto de `WEBHOOK_SECRET` al fusionar con `main`.
+>
+> **⛔ Requisitos para pasar a producción (no hacer el corte sin esto):**
+> 1. **PIN de verificación en dos pasos** del número (WhatsApp Manager → cuenta "Gonzalez Loredo Asesoria Patrimonial"
+>    → engrane del número → Verificación en dos pasos). Guardarlo en el gestor de contraseñas y en `.env` como
+>    `META_REGISTRATION_PIN`. Confirmar por API que `is_pin_enabled` sea `true`.
+> 2. **Rotar `META_VERIFY_TOKEN`** (quedó en Log Analytics de Azure el 26-nov). Al rotarlo hay que actualizar la
+>    Callback URL en Meta con el valor nuevo.
+> 3. Aviso al asesor que funcione fuera de la ventana de 24 h (§5.6).
+
+> **▶ (histórico) Para retomar (sesión del 20-nov):** el alta del número real (§5.3) está **bloqueada por el cupo de números del
 > portafolio**. El usuario quedó de revisar en la interfaz de Meta qué número ocupa el cupo (ver §5.3, "20-nov").
 > Al retomar, pregúntale qué encontró. Después:
 > 1. liberar el cupo (borrar el número que sobre, **con confirmación aparte**) o pedir más números a Meta;
@@ -347,7 +379,7 @@ en el `.env` de la PC Windows.
 ### 5.5 Abrir el bot a clientes reales
 
 - **Lista blanca:** `NUMEROS_AUTORIZADOS` en `agent/main.py` hoy limita a quién contesta el bot. Para clientes reales hay que quitarla o ampliarla.
-- `SELF_CHAT_NUMEROS` (`17378889040`) no aplica con Meta, porque la Cloud API no envía mensajes propios. Se puede limpiar.
+- ✅ (30-nov) `SELF_CHAT_NUMEROS` eliminado junto con el resto de la lógica de Whapi (§5.7).
 
 ### 5.6 Notificación al asesor (`AGENT_WHATSAPP_NUMBER`) — requiere plantilla
 
@@ -374,7 +406,7 @@ Meta no hospeda el código: el bot necesita un servidor con HTTPS. Comparativo d
 Precios aproximados (oct-2026, revisar antes de decidir). Requisitos del bot: siempre encendido (avisos de 2.5 y 5 min), HTTPS público y Docker. Conclusión (18-oct): AWS/Azure no salen más baratos que Railway para un solo contenedor pequeño. El único ahorro real es Fly.io (~$3/mes) u Oracle gratis, y solo vale la pena aprovechar el corte a Meta (que ya implica redeploy) para moverse.
 
 Al desplegar, configura en el hosting:
-- `WHATSAPP_PROVIDER=meta`, `META_ACCESS_TOKEN` (el permanente), `META_PHONE_NUMBER_ID` (del número real), `META_VERIFY_TOKEN`, `META_APP_SECRET`,
+- `META_ACCESS_TOKEN` (el permanente), `META_PHONE_NUMBER_ID` (del número real), `META_VERIFY_TOKEN`, `META_APP_SECRET`,
 - las variables de Anthropic, SICAS y `AGENT_WHATSAPP_NUMBER`,
 - `PUBLIC_URL` (para los PDFs de `/forms`) y `ENVIRONMENT=production`.
 
@@ -388,9 +420,20 @@ candidato a producción. Si se usa Railway para Meta:
 
 - **`WEBHOOK_SECRET` y `9f6986e`:** `main` tiene el commit `9f6986e`, que hace que la app **no arranque** con
   `ENVIRONMENT=production` sin `WEBHOOK_SECRET`. Por eso se creó uno nuevo en Railway; no lo borres mientras corra `main`.
-- **Conflicto al fusionar esta rama:** esta rama no tiene `9f6986e` y movió la validación a `proveedor.webhook_autorizado()`.
-  Al fusionar con `main` habrá conflicto en `agent/main.py`. Adapta el arranque seguro a cada proveedor: con Meta exige
-  `META_APP_SECRET` (hoy `meta.py` solo avisa en el log si falta); con Whapi, `WEBHOOK_SECRET`.
+- ✅ **(30-nov) `main` fusionado en esta rama** (commit `1a87912`). El arranque seguro ahora depende del proveedor:
+  cada uno declara `secretos_requeridos()` y `main.py` no arranca en producción si falta alguno. Whapi exige
+  `WEBHOOK_SECRET`; **Meta exige `META_APP_SECRET` y `META_VERIFY_TOKEN`** (en Railway hay que cargar los dos antes
+  del corte, o el servicio no arranca). Probado: las 6 combinaciones de proveedor/entorno y, con la app fusionada,
+  `hub.challenge` (200/403) y la firma `X-Hub-Signature-256` (200/401). Al pasar a Meta, `WEBHOOK_SECRET` ya no hace falta.
+- ✅ **(30-nov) Whapi eliminado del código.** Se borró `agent/providers/whapi.py`, el filtro `from_me`/`SELF_CHAT_NUMEROS`,
+  la caché anti-eco (`_registrar_enviado`/`_es_eco`; Meta no reenvía como entrante lo que envía el bot), las rutas
+  `/webhook/messages`, `/webhook/messages/post`, `/webhook/chats/post` y `/webhook/statuses/post` (solo queda
+  `/webhook`), el campo `es_propio` y `WEBHOOK_SECRET`. `obtener_proveedor()` siempre devuelve Meta: **`WHATSAPP_PROVIDER`
+  ya no se lee**. En Railway hay que **borrar** `WHATSAPP_PROVIDER`, `WEBHOOK_SECRET` y cualquier rastro de Whapi al
+  hacer el corte (el `.env` local también los tiene, pero no estorban). `README.md`/`CLAUDE.md` siguen hablando de
+  Whapi/Twilio porque describen la plantilla genérica de AgentKit, no este bot.
+- ⚠️ Mientras Railway siga corriendo `main` (Whapi), **no despliegues esta rama ahí** sin cargar antes las variables de
+  Meta: con `ENVIRONMENT=production` no arrancaría.
 - Antes de guardar `META_ACCESS_TOKEN` y `META_APP_SECRET` en Railway, recuerda la brecha (§4.2).
 
 ### 5.8 Mejoras menores detectadas
