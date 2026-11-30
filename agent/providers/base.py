@@ -39,6 +39,13 @@ class ProveedorWhatsApp(ABC):
         """Verificación GET del webhook (solo Meta la requiere). Retorna respuesta o None."""
         return None
 
+    def secretos_requeridos(self) -> list[str]:
+        """
+        Variables de entorno sin las cuales el webhook queda sin autenticar.
+        main.py se niega a arrancar en producción si falta alguna (fail-closed).
+        """
+        return ["WEBHOOK_SECRET"]
+
     async def webhook_autorizado(self, request: Request) -> bool:
         """
         Verifica que el POST del webhook viene del proveedor y no de un tercero.

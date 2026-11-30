@@ -65,6 +65,10 @@ class ProveedorMeta(ProveedorWhatsApp):
         logger.warning("Verificación de webhook de Meta rechazada: verify token no coincide")
         raise HTTPException(status_code=403, detail="Forbidden")
 
+    def secretos_requeridos(self) -> list[str]:
+        """Sin META_APP_SECRET no se valida la firma; sin META_VERIFY_TOKEN se usaría el valor por defecto."""
+        return ["META_APP_SECRET", "META_VERIFY_TOKEN"]
+
     async def webhook_autorizado(self, request: Request) -> bool:
         """Valida la firma HMAC-SHA256 (X-Hub-Signature-256) que Meta agrega a cada webhook."""
         if not self.app_secret:

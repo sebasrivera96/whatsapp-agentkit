@@ -64,6 +64,18 @@ AGENT_WHATSAPP_NUMBER = os.getenv("AGENT_WHATSAPP_NUMBER", "")
 # La verificación del origen del webhook vive en cada proveedor
 # (proveedor.webhook_autorizado): Whapi usa WEBHOOK_SECRET, Meta la firma
 # X-Hub-Signature-256 con META_APP_SECRET.
+#
+# Fail-closed (S1): en producción no se permite arrancar si faltan los secretos
+# que el proveedor necesita para autenticar el webhook. Sin esto, un despliegue
+# sin la variable quedaría con el webhook abierto sin que nadie se diera cuenta.
+if ENVIRONMENT == "production":
+    _faltantes = [v for v in proveedor.secretos_requeridos() if not os.getenv(v)]
+    if _faltantes:
+        raise RuntimeError(
+            f"Faltan {', '.join(_faltantes)} con ENVIRONMENT=production "
+            f"(proveedor {proveedor.__class__.__name__}). Defínelas en las variables "
+            "de entorno antes de arrancar (ver S1 en CODE_REVIEW.md)."
+        )
 
 # URLs de formularios PDF
 # Si PUBLIC_URL está configurado, las rutas /forms/* se convierten en URLs absolutas.
