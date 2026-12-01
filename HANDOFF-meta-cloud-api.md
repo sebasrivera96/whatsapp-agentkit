@@ -1,7 +1,7 @@
 # Handoff — Migración a Meta WhatsApp Cloud API
 
-> Última sesión: **20 de noviembre de 2026**, desde la PC Windows (anteriores: 19, 15, 12 y 9 de nov; 18, 17, 9 y 2 de octubre)
-> Rama: `feat/meta-cloud-api` (**en GitHub desde el 15-nov**, sin PR)
+> Última sesión: **30 de noviembre de 2026**, desde la PC Windows (anteriores: 26, 25, 20, 19, 15, 12 y 9 de nov; 18, 17, 9 y 2 de octubre)
+> Rama: `feat/meta-cloud-api` (en GitHub, último push `57ffcd0` el 30-nov, sin PR). Ya incluye `main` fusionado.
 > Mac: worktree `.claude/worktrees/meta-cloud-api/`. PC Windows: la rama está en el checkout principal `C:\Src\whatsapp-agentkit` (§4.0)
 > Runbook de referencia: `guia-whatsapp-api-desde-cero.html` (en la raíz de la rama)
 
@@ -9,7 +9,29 @@
 
 ## 1. Dónde quedamos
 
-El bot **funciona de punta a punta con la API oficial de Meta** usando el **número de prueba** de Meta y el servidor corriendo **localmente** con un túnel de Cloudflare.
+> **▶ Para retomar (sesión del 30-nov).** El bot funciona de punta a punta con el **número real**
+> (+52 81 2378 5486, Phone Number ID `1402192192987581`) en el ambiente de **pruebas de Azure** (revisión
+> `wa-bot-test--0000008`). El código ya es **solo Meta** (Whapi eliminado) y trae `main` fusionado.
+> Requisitos técnicos del corte: ✅ PIN (ya no aplica, Meta lo retiró) y ✅ `META_VERIFY_TOKEN` rotado.
+> **Siguiente, en este orden:**
+> 1. **Aviso al asesor fuera de la ventana de 24 h (§5.6).** Crear la plantilla de utilidad en WhatsApp Manager
+>    (requiere método de pago) y cambiar `meta.py`/`main.py` para enviarla como `type: "template"`. Ojo: los
+>    parámetros de plantilla no admiten saltos de línea (error `131009`), y el mensaje al asesor hoy los trae.
+> 2. **Corte a Railway (§5.7):** cargar `META_ACCESS_TOKEN`, `META_PHONE_NUMBER_ID=1402192192987581`,
+>    `META_VERIFY_TOKEN` (**el nuevo del `.env`**), `META_APP_SECRET`, Anthropic, SICAS, `AGENT_WHATSAPP_NUMBER`,
+>    `PUBLIC_URL` y `ENVIRONMENT=production`; **borrar** `WHATSAPP_PROVIDER`, `WEBHOOK_SECRET` y lo de Whapi; desplegar
+>    esta rama y apuntar la Callback URL a `https://whatsapp-agentkit-production-70dd.up.railway.app/webhook` (con el
+>    `curl`/script de §4; hay que reenviar los 10 campos suscritos). Sube los secretos leyendo el `.env` con
+>    python-dotenv, **nunca con el shell** (la contraseña de SICAS tiene `$`).
+> 3. **Abrir a clientes:** app de Meta en modo **Activo** (§5.4) y quitar/ampliar `NUMEROS_AUTORIZADOS` (§5.5).
+> 4. Abrir el PR de la rama (§5.10) y, después del corte, decidir si se apaga Azure (`az group delete`).
+>
+> Pendientes menores: `IDDocto=6230` sin archivos (investigación SICAS), enlace directo a PDFs de SICAS (§5.8.1),
+> `main.py` registra "Respuesta enviada" aunque falle el envío (§5.8). `MIGRACION_META*.md` (planes de ago/sep, ya
+> superados por este handoff) siguen sin versionar en la PC Windows.
+
+El bot **funciona de punta a punta con la API oficial de Meta**. *(Lo que sigue en esta sección es historial; la tabla
+se actualizó el 30-nov.)*
 
 | Pieza | Estado |
 |---|---|
@@ -21,10 +43,12 @@ El bot **funciona de punta a punta con la API oficial de Meta** usando el **núm
 | Monitor de sesiones (aviso 2.5 min / cierre 5 min) | ✅ envía bien vía Meta |
 | Envío a un número mexicano (`521…` → `52…`) | ⏳ **no probado en real**: `+52 81 8176 4764` no está registrado como destinatario de prueba (error `131030`) |
 | Token permanente | ✅ usuario del sistema `backend-whatsapp` (ID `61595206172669`), sin caducidad — verificado 9-oct-2026 |
-| Número real del negocio | 🟡 **+52 81 2378 5486**: chip activo, recibe SMS y llamadas, nunca tuvo WhatsApp (20-nov). ⛔ **Meta rechazó el alta**: *Phone Numbers Count Exceeded Limit Per Business* (§5.3) |
-| Token de `backend-whatsapp` | ✅ **Rotado otra vez el 20-nov** (el anterior quedó expuesto en un chat). ⚠️ Azure todavía tiene el token **revocado** (§4.2) |
-| Ambiente de pruebas en Azure (§4.1) | ✅ probado de punta a punta el 13-nov (Meta → Azure → Claude → SICAS → PDF → monitor de 2.5/5 min) |
-| Hosting de producción con Meta | ❌ pendiente (Whapi se abandonó el 4-nov; ver §4.2) |
+| Número real del negocio | ✅ **+52 81 2378 5486** dado de alta el 25/26-nov (WABA de producción `1503107408335964`, Phone Number ID `1402192192987581`, `CONNECTED`). PIN de dos pasos: ya no aplica (30-nov) |
+| Token de `backend-whatsapp` | ✅ Rotado el 20-nov; el mismo está en `.env` y en Azure desde el 26-nov |
+| `META_VERIFY_TOKEN` | ✅ Rotado el 30-nov (`.env`, Azure y suscripción de Meta); uvicorn ya no lo registra |
+| Ambiente de pruebas en Azure (§4.1) | ✅ revisión `wa-bot-test--0000008` (30-nov), con el número real y código solo-Meta |
+| Código | ✅ Solo Meta (Whapi eliminado el 30-nov); `main` fusionado; fail-closed exige `META_APP_SECRET` y `META_VERIFY_TOKEN` en producción |
+| Hosting de producción con Meta | ❌ pendiente: decidido Railway (26-nov), falta el corte (§5.7) |
 | Claves en `.env` local y Azure | ✅ rotadas en los dos (12-nov; Anthropic da 200, SICAS coincide) |
 
 > **✅ 25/26-nov — número real dado de alta.** El error de cupo venía de intentar meter el +52 en la cuenta de
@@ -107,7 +131,9 @@ El bot **funciona de punta a punta con la API oficial de Meta** usando el **núm
 | Destinatario de prueba registrado | `+1 737 888 9040` |
 | Versión de Graph API usada | `v21.0` (configurable con `META_API_VERSION`) |
 
-Los secretos (`META_ACCESS_TOKEN`, `META_APP_SECRET`, `META_VERIFY_TOKEN`, `ANTHROPIC_API_KEY`, SICAS) viven **solo** en `.claude/worktrees/meta-cloud-api/.env`, que git ignora.
+Los secretos (`META_ACCESS_TOKEN`, `META_APP_SECRET`, `META_VERIFY_TOKEN`, `ANTHROPIC_API_KEY`, SICAS, `META_REGISTRATION_PIN`) viven **solo** en el `.env` que git ignora. El vigente es el de la **PC Windows** (`C:\Src\whatsapp-agentkit\.env`, 30-nov). El de la Mac (`.claude/worktrees/meta-cloud-api/.env`) está **desactualizado**: tiene un token revocado y el verify token viejo.
+
+> ℹ️ (30-nov) Los IDs de producción son la cuenta de mensajes **`1503107408335964`** y el número **`1402192192987581`**. Los de la tabla de arriba son de la cuenta de **prueba**.
 
 > ℹ️ Desde el 12-nov la **Callback URL** apunta a Azure (`…azurecontainerapps.io/webhook`). Si levantas el túnel local,
 > hay que cambiarla otra vez (§4); Meta admite una sola.
