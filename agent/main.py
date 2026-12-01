@@ -48,6 +48,25 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 logger = logging.getLogger("agentkit")
 
+
+class _SinQueryString(logging.Filter):
+    """
+    Quita la query string de las líneas de acceso de uvicorn.
+    Meta verifica el webhook con GET /webhook?hub.verify_token=..., y uvicorn
+    registraría el token en texto plano (así se filtró a Log Analytics el 26-nov).
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        # uvicorn.access usa args = (cliente, método, ruta, versión HTTP, estado)
+        args = record.args
+        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str) and "?" in args[2]:
+            record.args = args[:2] + (args[2].split("?", 1)[0] + "?<omitido>",) + args[3:]
+        return True
+
+
+# uvicorn configura sus loggers antes de importar la app, así que el filtro se conserva
+logging.getLogger("uvicorn.access").addFilter(_SinQueryString())
+
 # Proveedor de WhatsApp
 proveedor = obtener_proveedor()
 PORT = int(os.getenv("PORT", 8000))
