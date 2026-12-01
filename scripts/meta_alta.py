@@ -7,6 +7,7 @@ Uso:
   python scripts/meta_alta.py request <PHONE_ID> SMS|VOICE
   python scripts/meta_alta.py verify <PHONE_ID> <CODIGO>
   python scripts/meta_alta.py register <PHONE_ID>         # usa META_REGISTRATION_PIN del .env
+  python scripts/meta_alta.py pin <PHONE_ID>              # PIN de dos pasos = META_REGISTRATION_PIN
 """
 import json
 import sys
@@ -40,6 +41,8 @@ def llamar(metodo, ruta, datos=None):
         estado, texto = e.code, e.read().decode()
     print(f"{metodo} /{ruta.split('?')[0]} -> {estado}")  # sin query: nunca imprimir el token
     texto = texto.replace(TOKEN, "<TOKEN>")
+    if ENV.get("META_REGISTRATION_PIN"):
+        texto = texto.replace(ENV["META_REGISTRATION_PIN"], "<PIN>")
     try:
         print(json.dumps(json.loads(texto), indent=2, ensure_ascii=False))
     except ValueError:
@@ -61,5 +64,12 @@ elif paso == "verify":
 elif paso == "register":
     pin = ENV.get("META_REGISTRATION_PIN") or sys.exit("Falta META_REGISTRATION_PIN en .env")
     llamar("POST", f"{sys.argv[2]}/register", {"messaging_product": "whatsapp", "pin": pin})
+elif paso == "pin":
+    # Pone (o cambia) el PIN de verificación en dos pasos de un número ya registrado
+    pin = ENV.get("META_REGISTRATION_PIN") or sys.exit("Falta META_REGISTRATION_PIN en .env")
+    if not (pin.isdigit() and len(pin) == 6):
+        sys.exit("META_REGISTRATION_PIN debe tener 6 dígitos")
+    llamar("POST", sys.argv[2], {"pin": pin})
+    llamar("GET", f"{sys.argv[2]}?fields=display_phone_number,is_pin_enabled")
 else:
     sys.exit(__doc__)

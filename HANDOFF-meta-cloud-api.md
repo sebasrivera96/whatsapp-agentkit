@@ -52,11 +52,23 @@ El bot **funciona de punta a punta con la API oficial de Meta** usando el **núm
 > Fly.io descartado. Ver §5.7 para el conflicto de `WEBHOOK_SECRET` al fusionar con `main`.
 >
 > **⛔ Requisitos para pasar a producción (no hacer el corte sin esto):**
-> 1. **PIN de verificación en dos pasos** del número (WhatsApp Manager → cuenta "Gonzalez Loredo Asesoria Patrimonial"
->    → engrane del número → Verificación en dos pasos). Guardarlo en el gestor de contraseñas y en `.env` como
->    `META_REGISTRATION_PIN`. Confirmar por API que `is_pin_enabled` sea `true`.
-> 2. **Rotar `META_VERIFY_TOKEN`** (quedó en Log Analytics de Azure el 26-nov). Al rotarlo hay que actualizar la
->    Callback URL en Meta con el valor nuevo.
+> 1. ~~PIN de verificación en dos pasos~~ — **ya no aplica (30-nov).** Meta está retirando el PIN de 6 dígitos para
+>    números de Cloud API ("Account model evolution", fase 1 desde el 23-sep-2026). La señal oficial de que el número ya
+>    está migrado es que **no aparece la pestaña "Verificación en dos pasos"** en WhatsApp Manager, y así está el nuestro.
+>    `POST /1402192192987581` con `pin` respondió `success: true`, pero `is_pin_enabled` sigue en `false`: no hay PIN que
+>    crear. La protección del número depende de la verificación por OTP, del token y de los permisos.
+>    Aun así, `META_REGISTRATION_PIN` (6 dígitos) **se queda en `.env`**: Meta pide seguir mandando un `pin` válido en
+>    `POST /<PHONE_ID>/register` hasta que anuncie otro cambio, aunque ya no lo valida. Guárdalo también en el gestor de
+>    contraseñas. Nuevo subcomando: `python scripts/meta_alta.py pin <PHONE_ID>`.
+> 2. ✅ **(30-nov) `META_VERIFY_TOKEN` rotado.** Se generó un token nuevo (`secrets.token_urlsafe(32)`), se guardó en
+>    `.env` y en el secreto `meta-verify-token` de Azure, y se actualizó la suscripción de Meta por API con los mismos 10
+>    campos (Meta respondió `success`, así que la verificación pasó). Antes se agregó a `agent/main.py` un filtro que
+>    cambia la query string de `uvicorn.access` por `?<omitido>`. En el log de Azure quedó `GET /webhook?<omitido> 200`,
+>    sin el token. Azure va en la revisión **`wa-bot-test--0000008`** (imagen `cli-containerapp-20261130182343864071`).
+>    ⚠️ En la PC Windows, `az containerapp up` truena con `UnicodeEncodeError: 'charmap'` al mostrar el log de `pip`,
+>    aunque la compilación en ACR sí termina. Solución: `az acr task list-runs -r cabf549cf279acr --top 3` para ver la
+>    imagen que salió bien y luego `az containerapp update -n wa-bot-test -g rg-whatsapp-bot-test --image <imagen>`.
+>    En Railway hay que usar este **mismo** token nuevo (no reutilizar valores anteriores al 12-nov).
 > 3. Aviso al asesor que funcione fuera de la ventana de 24 h (§5.6).
 
 > **▶ (histórico) Para retomar (sesión del 20-nov):** el alta del número real (§5.3) está **bloqueada por el cupo de números del
