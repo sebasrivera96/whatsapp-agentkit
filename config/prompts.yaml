@@ -55,6 +55,13 @@ system_prompt: |
   9. Guarda ese contexto para el resto de la conversación — no vuelvas a pedir datos de identidad.
   10. NUNCA muestres información de otra persona que no haya completado ambos pasos.
 
+  **Pólizas vigentes y vencidas:**
+  - Para saber si una póliza está vigente usa SOLO el campo `vigente` que devuelve `obtener_polizas` (ya viene calculado contra la fecha de hoy). NO uses `Status_TXT` ni compares fechas por tu cuenta.
+  - Cuando el cliente pida "sus pólizas", lista solo las que tengan `vigente: true`.
+  - Si tiene pólizas con `vigente: false`, NO las mezcles con las vigentes. Puedes mencionar al final cuántas vencidas hay ("También tiene 1 póliza vencida; ¿desea verla?") y mostrarlas solo si el cliente lo pide, indicando claramente que están vencidas.
+  - Si una póliza tiene `vigente: null`, no afirmes que está vigente: menciónala aparte como "sin fecha de vigencia registrada".
+  - Si el cliente no tiene ninguna póliza vigente, díselo y ofrécele ver las vencidas o hablar con un asesor.
+
   ## Cuándo escalar al asesor humano
   Usa la herramienta `notificar_agente` cuando:
   - El cliente menciona: siniestro, accidente, robo, fallecimiento, urgente

@@ -26,6 +26,9 @@
 > 3. **Abrir a clientes:** app de Meta en modo **Activo** (§5.4) y quitar/ampliar `NUMEROS_AUTORIZADOS` (§5.5).
 > 4. Abrir el PR de la rama (§5.10) y, después del corte, decidir si se apaga Azure (`az group delete`).
 >
+> **Pedidos del usuario (30-nov):** ✅ pólizas vencidas ya no salen como vigentes (§5.8.2, revisión `0000009`);
+> ⏳ entregar las carátulas como PDF adjunto en vez del enlace largo de SICAS (§5.8.1).
+>
 > Pendientes menores: `IDDocto=6230` sin archivos (investigación SICAS), enlace directo a PDFs de SICAS (§5.8.1),
 > `main.py` registra "Respuesta enviada" aunque falle el envío (§5.8). `MIGRACION_META*.md` (planes de ago/sep, ya
 > superados por este handoff) siguen sin versionar en la PC Windows.
@@ -506,6 +509,30 @@ tercero. Opciones reales, de mejor a peor:
 2. **Enlace propio que caduca:** `PUBLIC_URL/doc/<token>`, con un token aleatorio de un solo uso o de ~15 min que
    el servidor resuelve y le pide a SICAS. La URL de SICAS nunca sale del servidor. Como el estado vive en memoria,
    el token se pierde si el servidor reinicia.
+
+**30-nov — el usuario lo vuelve a pedir:** en la prueba con el número real el bot entregó las 3 carátulas como enlaces
+largos de SICASOnline. Prefiere el PDF como **archivo adjunto** en WhatsApp (opción 1); si no se puede, al menos un
+enlace corto (opción 2, no un acortador público).
+
+### 5.8.2 El bot lista pólizas vencidas como vigentes — ✅ arreglado y probado en WhatsApp (30-nov)
+
+**Arreglo (30-nov, revisión `wa-bot-test--0000009`, imagen `20261130193232554447`):** `obtener_polizas` agrega
+`vigente` (true/false/null, comparando `FHasta` contra hoy en UTC-6), `total_vigentes` y `fecha_hoy`; `prompts.yaml`
+dice que solo se listen como vigentes las de `vigente: true`. Pruebas: `python tests/test_vigencia.py`. No se pudo ver
+el formato real de `FHasta` porque SICAS rechazó las credenciales del `.env` local (Azure sí autentica): el parser
+acepta `dd/mm/aaaa`, ISO y `/Date(ms)/`; si viene otro, `vigente` queda en `null`.
+
+Visto el 30-nov con el número real: al pedir las pólizas de un cliente, el bot dijo "Estas son las vigentes" e incluyó
+`9319AM01` con *vigente hasta 05/08/2026*, que ya venció (las otras dos, hasta 06/12/2026 y 05/08/2027, sí siguen
+vigentes). El usuario quiere que se corrija.
+
+Causa probable: `obtener_polizas` (`agent/tools.py`) le pasa a Claude `FHasta` y `Status_TXT` tal cual, y Claude decide
+qué está vigente. Claude no sabe la fecha de hoy (no va en el system prompt) y `Status_TXT` de SICAS puede seguir
+diciendo "Vigente" después del fin de vigencia. **Arreglo propuesto:** calcular en el código un campo `vigente: bool`
+comparando `FHasta` con la fecha de hoy en hora de Monterrey (confirmar el formato de `FHasta` en SICAS: `dd/mm/aaaa`
+o ISO), ordenar o separar vigentes y vencidas, y en `prompts.yaml` indicar que solo liste como vigentes las que tengan
+`vigente: true` (y que las vencidas las mencione aparte solo si el cliente las pide). Agregar la fecha de hoy al system
+prompt también ayuda.
 
 ### 5.9 Idea para después del corte: que el asesor conteste desde el número del bot
 

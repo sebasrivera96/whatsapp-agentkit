@@ -7,9 +7,66 @@ que ejecuta cada llamada contra el CRM SICAS.
 """
 
 import logging
+import re
+from datetime import date, datetime, timedelta, timezone
 from agent.conversation_manager import ConversationState
 
 logger = logging.getLogger("agentkit")
+
+# Monterrey está en UTC-6 todo el año (México eliminó el horario de verano en 2022).
+# Se usa un offset fijo para no depender del paquete tzdata en el contenedor.
+_ZONA_MONTERREY = timezone(timedelta(hours=-6))
+
+
+# ── Vigencia de pólizas ──────────────────────────────────────────────────────
+
+def hoy_monterrey() -> date:
+    """Fecha de hoy en hora de Monterrey."""
+    return datetime.now(_ZONA_MONTERREY).date()
+
+
+def parsear_fecha_sicas(valor) -> date | None:
+    """
+    Convierte una fecha de SICAS a date. Acepta dd/mm/aaaa (con o sin hora),
+    ISO (aaaa-mm-dd, con o sin hora) y el formato JSON de .NET /Date(ms)/.
+    Retorna None si no la reconoce.
+    """
+    if not valor:
+        return None
+    texto = str(valor).strip()
+
+    m = re.fullmatch(r"/Date\((-?\d+)[^)]*\)/", texto)
+    if m:
+        return datetime.fromtimestamp(int(m.group(1)) / 1000, tz=timezone.utc).date()
+
+    m = re.match(r"(\d{1,2})/(\d{1,2})/(\d{4})", texto)
+    if m:
+        dia, mes, anio = (int(g) for g in m.groups())
+        try:
+            return date(anio, mes, dia)
+        except ValueError:
+            return None
+
+    m = re.match(r"(\d{4})-(\d{2})-(\d{2})", texto)
+    if m:
+        anio, mes, dia = (int(g) for g in m.groups())
+        try:
+            return date(anio, mes, dia)
+        except ValueError:
+            return None
+
+    return None
+
+
+def poliza_vigente(fhasta, hoy: date | None = None) -> bool | None:
+    """
+    True si la póliza sigue vigente (el último día de vigencia cuenta como vigente),
+    False si ya venció, None si no se pudo leer la fecha de fin.
+    """
+    fin = parsear_fecha_sicas(fhasta)
+    if fin is None:
+        return None
+    return fin >= (hoy or hoy_monterrey())
 
 # ── Definiciones de herramientas para la Claude API ──────────────────────────
 
@@ -35,7 +92,9 @@ TOOLS = [
     {
         "name": "obtener_polizas",
         "description": (
-            "Obtiene todas las pólizas de un cliente dado su IDCli. "
+            "Obtiene todas las pólizas de un cliente dado su IDCli, vigentes y vencidas. "
+            "Cada póliza trae el campo 'vigente' (true = vigente, false = vencida, null = sin fecha de fin) "
+            "calculado contra 'fecha_hoy'; úsalo en vez de Status_TXT para saber si está vigente. "
             "Usar después de confirmar la identidad del cliente con buscar_cliente."
         ),
         "input_schema": {
@@ -214,6 +273,9 @@ async def dispatch_tool(name: str, inputs: dict, state: ConversationState, form_
                 f"Status={p.get('Status_TXT', 'N/A')}"
             )
 
+        # La vigencia se calcula aquí y no la decide Claude: Claude no sabe la fecha de hoy
+        # y el Status_TXT de SICAS puede seguir diciendo "Vigente" después de FHasta.
+        hoy = hoy_monterrey()
         resumen = [
             {
                 "IDDocto": p.get("IDDocto"),
@@ -223,11 +285,18 @@ async def dispatch_tool(name: str, inputs: dict, state: ConversationState, form_
                 "FDesde": p.get("FDesde", ""),
                 "FHasta": p.get("FHasta", ""),
                 "Status_TXT": p.get("Status_TXT", ""),
+                "vigente": poliza_vigente(p.get("FHasta"), hoy),
             }
             for p in polizas
         ]
-        logger.debug(f"📋 [obtener_polizas] Retornando resumen de {len(resumen)} póliza(s)")
-        return {"polizas": resumen, "total": len(resumen)}
+        vigentes = sum(1 for r in resumen if r["vigente"] is True)
+        logger.debug(f"📋 [obtener_polizas] Retornando resumen de {len(resumen)} póliza(s), {vigentes} vigente(s)")
+        return {
+            "polizas": resumen,
+            "total": len(resumen),
+            "total_vigentes": vigentes,
+            "fecha_hoy": hoy.strftime("%d/%m/%Y"),
+        }
 
     if name == "obtener_documento":
         id_docto = inputs.get("id_docto")
