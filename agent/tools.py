@@ -111,8 +111,9 @@ TOOLS = [
     {
         "name": "obtener_documento",
         "description": (
-            "Obtiene el enlace de descarga del documento digital de una póliza. "
-            "Usar cuando el cliente pida su póliza, comprobante o documento."
+            "Envía al cliente el documento digital (carátula) de una póliza como archivo "
+            "adjunto de WhatsApp. Usar cuando el cliente pida su póliza, carátula, comprobante "
+            "o documento. El archivo se envía automáticamente después de tu respuesta."
         ),
         "input_schema": {
             "type": "object",
@@ -332,16 +333,29 @@ async def dispatch_tool(name: str, inputs: dict, state: ConversationState, form_
                 f"URL={f.get('PathWWW', 'N/A')[:80]}..."
             )
 
-        enlaces = [
-            {
-                "nombre": f"{f.get('FileName', 'documento')}.{f.get('Ext', 'pdf')}",
-                "url": f.get("PathWWW", ""),
-                "tamaño": f.get("SizeFile", ""),
-            }
-            for f in archivos
-        ]
-        logger.debug(f"📦 [obtener_documento] Retornando {len(enlaces)} enlace(s)")
-        return {"poliza": numero_poliza, "archivos": enlaces}
+        # Los archivos NO se entregan a Claude como URL: quedan en cola y main.py los
+        # envía como adjuntos de WhatsApp después de la respuesta de texto.
+        nombres = []
+        for f in archivos:
+            ruta = f.get("PathWWW", "")
+            if not ruta:
+                continue
+            nombre = f"{f.get('FileName', 'documento')}.{(f.get('Ext') or 'pdf').lstrip('.')}"
+            # Evitar duplicados si Claude pide el mismo documento dos veces en el turno
+            if any(d["url"] == ruta for d in state.documentos_pendientes):
+                continue
+            state.documentos_pendientes.append({"nombre": nombre, "url": ruta, "poliza": numero_poliza})
+            nombres.append(nombre)
+        logger.debug(f"📦 [obtener_documento] {len(nombres)} archivo(s) en cola para enviar como adjunto")
+        return {
+            "poliza": numero_poliza,
+            "archivos": nombres,
+            "entrega": (
+                "Los archivos se enviarán automáticamente como adjuntos de WhatsApp "
+                "justo después de tu mensaje. No incluyas enlaces; solo avisa al cliente "
+                "que a continuación recibirá el documento."
+            ),
+        }
 
     if name == "obtener_formulario":
         tipo = inputs.get("tipo_formulario")

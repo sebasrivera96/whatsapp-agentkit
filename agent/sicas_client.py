@@ -175,3 +175,28 @@ class SICASClient:
             logger.error("Error HTTP en get_policy_document_link (IDDocto=%s): %s", id_docto, e)
         logger.warning(f"[SICAS API] get_policy_document_link - IDDocto={id_docto} retornó lista vacía")
         return []
+
+    async def descargar_archivo(self, url: str, max_bytes: int = 50 * 1024 * 1024) -> bytes | None:
+        """
+        Descarga un archivo del DigitalCenter (PathWWW). Retorna None si falla,
+        si no es https o si excede max_bytes (WhatsApp acepta hasta 100 MB).
+        """
+        if not url.lower().startswith("https://"):
+            logger.warning("descargar_archivo: URL no https, se omite")
+            return None
+        try:
+            async with httpx.AsyncClient(timeout=60, follow_redirects=True) as client:
+                async with client.stream("GET", url) as response:
+                    response.raise_for_status()
+                    partes, total = [], 0
+                    async for trozo in response.aiter_bytes():
+                        total += len(trozo)
+                        if total > max_bytes:
+                            logger.warning(f"descargar_archivo: excede {max_bytes} bytes, se omite")
+                            return None
+                        partes.append(trozo)
+                    return b"".join(partes)
+        except httpx.HTTPError as e:
+            # No registrar la URL: puede traer parámetros de acceso
+            logger.error("Error HTTP al descargar archivo de SICAS: %s", type(e).__name__)
+            return None

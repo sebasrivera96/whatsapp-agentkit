@@ -208,6 +208,31 @@ async def webhook_verificacion(request: Request):
     return {"status": "ok"}
 
 
+async def _enviar_documentos_pendientes(state, telefono: str):
+    """
+    Descarga de SICAS cada documento en cola y lo envía como adjunto de WhatsApp.
+    Si la descarga o el envío fallan, manda el enlace como respaldo para que el
+    cliente no se quede sin su documento.
+    """
+    pendientes, state.documentos_pendientes = state.documentos_pendientes, []
+    for doc in pendientes:
+        caption = f"Póliza {doc['poliza']}" if doc.get("poliza") else ""
+        contenido, enviado = None, False
+        try:
+            contenido = await state.sicas.descargar_archivo(doc["url"])
+            if contenido:
+                enviado = await proveedor.enviar_documento(telefono, contenido, doc["nombre"], caption)
+        except Exception as e:
+            logger.error(f"Error al adjuntar documento: {e}")
+        if enviado:
+            logger.info(f"Documento enviado a {telefono} ({len(contenido)} bytes)")
+        else:
+            logger.warning(f"No se pudo adjuntar el documento para {telefono}; se envía el enlace")
+            await proveedor.enviar_mensaje(
+                telefono, f"📄 {caption or doc['nombre']}: puede descargarlo aquí:\n{doc['url']}"
+            )
+
+
 @app.post("/webhook")
 async def webhook_handler(request: Request):
     """
@@ -298,6 +323,9 @@ async def webhook_handler(request: Request):
             await proveedor.enviar_mensaje(msg.telefono, respuesta)
             logger.info(f"Respuesta enviada a {msg.telefono} ({len(respuesta)} caracteres)")
             logger.debug(f"Respuesta a {msg.telefono}: {respuesta}")
+
+            # Carátulas que obtener_documento dejó en cola: van como adjuntos
+            await _enviar_documentos_pendientes(state, msg.telefono)
 
             # Si el agente cerró la sesión (cerrar_sesion tool), limpiar estado
             if state.mode == "closed":

@@ -27,9 +27,9 @@
 > 4. Abrir el PR de la rama (§5.10) y, después del corte, decidir si se apaga Azure (`az group delete`).
 >
 > **Pedidos del usuario (30-nov):** ✅ pólizas vencidas ya no salen como vigentes (§5.8.2, revisión `0000009`);
-> ⏳ entregar las carátulas como PDF adjunto en vez del enlace largo de SICAS (§5.8.1).
+> ✅ carátulas como PDF adjunto en vez del enlace largo de SICAS: desplegado y probado en WhatsApp el 1-dic (§5.8.1).
 >
-> Pendientes menores: `IDDocto=6230` sin archivos (investigación SICAS), enlace directo a PDFs de SICAS (§5.8.1),
+> Pendientes menores: `IDDocto=6230` sin archivos (investigación SICAS),
 > `main.py` registra "Respuesta enviada" aunque falle el envío (§5.8). `MIGRACION_META*.md` (planes de ago/sep, ya
 > superados por este handoff) siguen sin versionar en la PC Windows.
 
@@ -490,7 +490,20 @@ candidato a producción. Si se usa Railway para Meta:
 - `main.py` registra `Respuesta a …` en el log aunque el envío haya fallado. Conviene usar el `bool` que devuelve `enviar_mensaje`.
 - Los dedups (`_ids_procesados`, eco) y el estado de las conversaciones viven en memoria: se pierden al reiniciar o si el hosting se duerme.
 
-### 5.8.1 Enlace directo a los PDF de SICAS (privacidad) — pendiente
+### 5.8.1 Enlace directo a los PDF de SICAS (privacidad) — ✅ opción 1 desplegada y probada en WhatsApp (1-dic)
+
+**Implementado (1-dic, revisión `wa-bot-test--0000010`, imagen `wa-bot-test:pdf-20261201162851`):**
+`obtener_documento` ya no le da la URL a Claude; deja los archivos en `state.documentos_pendientes`. Después de la
+respuesta de texto, `main.py` (`_enviar_documentos_pendientes`) descarga cada PDF con `SICASClient.descargar_archivo`
+(solo https, tope 50 MB) y `ProveedorMeta.enviar_documento` lo sube a `/<PHONE_ID>/media` y lo manda como
+`type: "document"` con el pie "Póliza <número>". Si la descarga o el envío fallan, se manda el enlace de SICAS como
+respaldo (log `No se pudo adjuntar el documento`). Pruebas sin red: `python tests/test_documentos.py`.
+El enlace de respaldo sigue siendo el de SICAS; si ocurre seguido, valorar la opción 2.
+
+Nota de despliegue (1-dic): `az` truena con `PermissionError` al leer
+`~/.azure/cliextensions/azure-devops/azure_devops-1.0.8.dist-info` (acceso denegado incluso a `icacls`). Se esquiva
+con `$env:AZURE_EXTENSION_DIR` apuntando a una carpeta vacía; `az acr build -r cabf549cf279acr -t wa-bot-test:<tag>
+--no-logs .` y luego `az containerapp update … --image …` (evita también el `UnicodeEncodeError` de `containerapp up`).
 
 El bot entrega la póliza como un enlace directo al almacenamiento de SICAS
 (`https://www.SICASOnline.info/SICASData/SICAS2138/Storage/CONT…/Cliente/DOC…/<poliza>.pdf`). La ruta es predecible

@@ -32,6 +32,13 @@ class ProveedorWhatsApp(ABC):
         """Envía un mensaje de texto. Retorna True si fue exitoso."""
         ...
 
+    async def enviar_documento(self, telefono: str, contenido: bytes, nombre: str, caption: str = "") -> bool:
+        """
+        Envía un archivo como documento adjunto. Retorna True si fue exitoso.
+        Por defecto no está soportado: el llamador debe mandar el enlace como respaldo.
+        """
+        return False
+
     async def validar_webhook(self, request: Request) -> dict | int | str | None:
         """Verificación GET del webhook. Retorna la respuesta o None si no aplica."""
         return None

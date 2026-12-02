@@ -26,6 +26,25 @@ def normalizar_numero_mx(telefono: str) -> str:
     return numero
 
 
+# Tipos de documento que la Cloud API acepta (límite: 100 MB por archivo)
+_TIPOS_DOCUMENTO = {
+    "pdf": "application/pdf",
+    "doc": "application/msword",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "xls": "application/vnd.ms-excel",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "ppt": "application/vnd.ms-powerpoint",
+    "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "txt": "text/plain",
+}
+
+
+def tipo_mime_documento(nombre: str) -> str | None:
+    """Tipo MIME según la extensión, o None si WhatsApp no lo acepta como documento."""
+    ext = nombre.rsplit(".", 1)[-1].lower() if "." in nombre else ""
+    return _TIPOS_DOCUMENTO.get(ext)
+
+
 def _partir_texto(texto: str, limite: int = _MAX_TEXTO) -> list[str]:
     """Divide un texto largo en partes que respeten el límite de Meta, cortando en saltos de línea."""
     partes = []
@@ -134,3 +153,47 @@ class ProveedorMeta(ProveedorWhatsApp):
                     exito = False
                     break
         return exito
+
+    async def enviar_documento(self, telefono: str, contenido: bytes, nombre: str, caption: str = "") -> bool:
+        """
+        Sube el archivo a Meta (POST /<PHONE_ID>/media) y lo envía como documento.
+        Subirlo nosotros evita que Meta tenga que descargarlo de SICAS por su cuenta.
+        """
+        if not self.access_token or not self.phone_number_id:
+            logger.warning("META_ACCESS_TOKEN o META_PHONE_NUMBER_ID no configurados")
+            return False
+        tipo_mime = tipo_mime_documento(nombre)
+        if not tipo_mime:
+            logger.warning(f"Tipo de archivo no admitido por WhatsApp como documento: {nombre}")
+            return False
+
+        base = f"https://graph.facebook.com/{self.api_version}/{self.phone_number_id}"
+        auth = {"Authorization": f"Bearer {self.access_token}"}
+        async with httpx.AsyncClient(timeout=60) as client:
+            # 1) Subir el archivo; Meta devuelve un media_id válido por 30 días
+            r = await client.post(
+                f"{base}/media",
+                headers=auth,
+                data={"messaging_product": "whatsapp", "type": tipo_mime},
+                files={"file": (nombre, contenido, tipo_mime)},
+            )
+            media_id = r.json().get("id") if r.status_code == 200 else None
+            if not media_id:
+                logger.error(f"Error Meta al subir documento: {r.status_code} — {r.text}")
+                return False
+
+            # 2) Enviar el documento al cliente
+            documento = {"id": media_id, "filename": nombre}
+            if caption:
+                documento["caption"] = caption[:1024]
+            payload = {
+                "messaging_product": "whatsapp",
+                "to": normalizar_numero_mx(telefono),
+                "type": "document",
+                "document": documento,
+            }
+            r = await client.post(f"{base}/messages", json=payload, headers=auth)
+            if r.status_code != 200:
+                logger.error(f"Error Meta al enviar documento: {r.status_code} — {r.text}")
+                return False
+        return True

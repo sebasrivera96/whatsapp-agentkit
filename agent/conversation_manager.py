@@ -25,6 +25,9 @@ class ConversationState:
     chat_id: str = ""                      # Número al que se envía (ej: "528111828879")
     warning_sent: bool = False             # True si ya se envió aviso de inactividad
     paused_msg_sent: bool = False          # True si ya se envió el mensaje de "asesor notificado"
+    # Archivos que obtener_documento dejó listos para enviarse como adjuntos
+    # después de la respuesta de texto: [{"nombre", "url", "poliza"}]
+    documentos_pendientes: list[dict] = field(default_factory=list)
 
     def append_user_message(self, text: str):
         """Agrega un mensaje del usuario al historial."""
