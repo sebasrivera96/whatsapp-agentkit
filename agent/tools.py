@@ -8,8 +8,10 @@ que ejecuta cada llamada contra el CRM SICAS.
 
 import logging
 import re
+import unicodedata
 from datetime import date, datetime, timedelta, timezone
 from agent.conversation_manager import ConversationState
+from agent.providers.meta import tipo_mime_documento
 
 logger = logging.getLogger("agentkit")
 
@@ -68,6 +70,63 @@ def poliza_vigente(fhasta, hoy: date | None = None) -> bool | None:
         return None
     return fin >= (hoy or hoy_monterrey())
 
+# ── Selección de la carátula entre los archivos de la póliza ─────────────────
+
+# Palabras que indican que el archivo NO es la carátula (salvo que diga "caratula")
+_NO_CARATULA = ("endoso", "comprobante", "pago", "recibo", "factura", "credencial", "tabla", "valores")
+
+
+def _compactar(texto: str) -> str:
+    """Minúsculas, sin acentos y solo letras/números: 'Póliza 1012767H' → 'poliza1012767h'."""
+    sin_acentos = unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]", "", sin_acentos.lower())
+
+
+def nombre_archivo(f: dict) -> str:
+    """Nombre completo 'archivo.ext' de un registro de SICAS."""
+    return f"{f.get('FileName', 'documento')}.{(f.get('Ext') or 'pdf').lstrip('.')}"
+
+
+def _puntaje_caratula(nombre: str, numero_poliza: str) -> int:
+    """Qué tan probable es que el archivo sea la carátula (0 = no lo es)."""
+    base_nombre = _compactar(nombre.rsplit(".", 1)[0])
+    poliza = _compactar(numero_poliza)
+    # Sin el sufijo de año: "1012767H/2026" → "1012767h"
+    poliza_base = _compactar(numero_poliza.split("/")[0])
+
+    if base_nombre and base_nombre in (poliza, poliza_base):
+        return 100
+    if "caratula" in base_nombre:
+        return 90
+    if any(p in base_nombre for p in _NO_CARATULA):
+        return 0
+    contiene_numero = len(poliza_base) >= 4 and poliza_base in base_nombre
+    if contiene_numero and "poliza" in base_nombre:
+        return 80
+    if contiene_numero:
+        return 70
+    if "poliza" in base_nombre:
+        return 50
+    return 0
+
+
+def elegir_caratula(archivos: list[dict], numero_poliza: str) -> dict | None:
+    """
+    Elige la carátula entre todos los archivos de la carpeta de la póliza.
+    Solo considera PDFs. Retorna None si ningún nombre da una pista clara
+    (en ese caso se le ofrece la lista al cliente en vez de adivinar).
+    """
+    mejor, mejor_puntaje = None, 0
+    for f in archivos:
+        nombre = nombre_archivo(f)
+        if not nombre.lower().endswith(".pdf") or not f.get("PathWWW"):
+            continue
+        puntaje = _puntaje_caratula(nombre, numero_poliza)
+        if puntaje > mejor_puntaje:
+            mejor, mejor_puntaje = f, puntaje
+    return mejor
+
+
 # ── Definiciones de herramientas para la Claude API ──────────────────────────
 
 TOOLS = [
@@ -111,9 +170,12 @@ TOOLS = [
     {
         "name": "obtener_documento",
         "description": (
-            "Envía al cliente el documento digital (carátula) de una póliza como archivo "
-            "adjunto de WhatsApp. Usar cuando el cliente pida su póliza, carátula, comprobante "
-            "o documento. El archivo se envía automáticamente después de tu respuesta."
+            "Envía al cliente, como adjunto de WhatsApp, la carátula de una póliza "
+            "(o un archivo específico de la póliza si se indica `archivo`). Usar cuando el "
+            "cliente pida su póliza, carátula, comprobante o documento. El archivo se envía "
+            "automáticamente después de tu respuesta. Devuelve también `otros_archivos`: los "
+            "demás documentos de esa póliza (endosos, comprobantes, credenciales...) que se "
+            "pueden enviar si el cliente los pide."
         ),
         "input_schema": {
             "type": "object",
@@ -125,6 +187,13 @@ TOOLS = [
                 "numero_poliza": {
                     "type": "string",
                     "description": "Número de póliza legible (campo Documento), para mostrarlo al cliente.",
+                },
+                "archivo": {
+                    "type": "string",
+                    "description": (
+                        "Opcional. Nombre exacto de un archivo de `otros_archivos` (de una llamada "
+                        "anterior) cuando el cliente pide un documento distinto a la carátula."
+                    ),
                 },
             },
             "required": ["id_docto", "numero_poliza"],
@@ -323,37 +392,68 @@ async def dispatch_tool(name: str, inputs: dict, state: ConversationState, form_
             }
 
         logger.debug(
-            f"✅ [obtener_documento] Se encontraron {len(archivos)} archivo(s) "
-            f"para IDDocto={id_docto} | Póliza={numero_poliza}"
+            f"✅ [obtener_documento] {len(archivos)} archivo(s) en la carpeta de "
+            f"IDDocto={id_docto} | Póliza={numero_poliza}"
         )
-        for idx, f in enumerate(archivos, 1):
-            logger.debug(
-                f"  [{idx}] Archivo={f.get('FileName', 'desconocido')}.{f.get('Ext', 'pdf')} | "
-                f"Tamaño={f.get('SizeFile', 'N/A')} bytes | "
-                f"URL={f.get('PathWWW', 'N/A')[:80]}..."
-            )
 
-        # Los archivos NO se entregan a Claude como URL: quedan en cola y main.py los
-        # envía como adjuntos de WhatsApp después de la respuesta de texto.
-        nombres = []
-        for f in archivos:
-            ruta = f.get("PathWWW", "")
-            if not ruta:
-                continue
-            nombre = f"{f.get('FileName', 'documento')}.{(f.get('Ext') or 'pdf').lstrip('.')}"
-            # Evitar duplicados si Claude pide el mismo documento dos veces en el turno
-            if any(d["url"] == ruta for d in state.documentos_pendientes):
-                continue
+        # WhatsApp solo acepta ciertos tipos como documento (PDF, Office, txt)
+        enviables = [f for f in archivos if f.get("PathWWW") and tipo_mime_documento(nombre_archivo(f))]
+        no_enviables = [nombre_archivo(f) for f in archivos if f not in enviables]
+
+        archivo_pedido = (inputs.get("archivo") or "").strip()
+        if archivo_pedido:
+            elegido = next(
+                (f for f in enviables if nombre_archivo(f).lower() == archivo_pedido.lower()), None
+            )
+            if elegido is None:
+                return {
+                    "poliza": numero_poliza,
+                    "archivos": [],
+                    "otros_archivos": [nombre_archivo(f) for f in enviables],
+                    "mensaje": f"No existe un archivo '{archivo_pedido}' en esta póliza.",
+                }
+        else:
+            elegido = elegir_caratula(enviables, numero_poliza)
+
+        otros = [nombre_archivo(f) for f in enviables if f is not elegido]
+
+        if elegido is None:
+            logger.info(f"[obtener_documento] Sin carátula identificable para IDDocto={id_docto}")
+            mensaje = (
+                f"No se identificó cuál archivo es la carátula de la póliza {numero_poliza}. "
+                "Si hay `otros_archivos`, ofrézcaselos al cliente por su nombre y envíe el que elija "
+                "llamando de nuevo con `archivo`. Si no hay ninguno, recomiende contactar a su asesor."
+            )
+            if no_enviables:
+                mensaje += (
+                    " Los archivos en `no_enviables` existen en el sistema pero no se pueden "
+                    "mandar por WhatsApp (por ejemplo .zip o imágenes); el asesor puede hacérselos llegar."
+                )
+            return {
+                "poliza": numero_poliza,
+                "archivos": [],
+                "otros_archivos": otros,
+                "no_enviables": no_enviables,
+                "mensaje": mensaje,
+            }
+
+        # El archivo NO se entrega a Claude como URL: queda en cola y main.py lo
+        # envía como adjunto de WhatsApp después de la respuesta de texto.
+        nombre = nombre_archivo(elegido)
+        ruta = elegido["PathWWW"]
+        # Evitar duplicados si Claude pide el mismo documento dos veces en el turno
+        if not any(d["url"] == ruta for d in state.documentos_pendientes):
             state.documentos_pendientes.append({"nombre": nombre, "url": ruta, "poliza": numero_poliza})
-            nombres.append(nombre)
-        logger.debug(f"📦 [obtener_documento] {len(nombres)} archivo(s) en cola para enviar como adjunto")
+        logger.debug("📦 [obtener_documento] 1 archivo en cola para enviar como adjunto")
         return {
             "poliza": numero_poliza,
-            "archivos": nombres,
+            "archivos": [nombre],
+            "otros_archivos": otros,
             "entrega": (
-                "Los archivos se enviarán automáticamente como adjuntos de WhatsApp "
+                "El archivo se enviará automáticamente como adjunto de WhatsApp "
                 "justo después de tu mensaje. No incluyas enlaces; solo avisa al cliente "
-                "que a continuación recibirá el documento."
+                "que a continuación recibirá el documento. Menciona `otros_archivos` solo si "
+                "el cliente pidió algo distinto a la carátula."
             ),
         }
 

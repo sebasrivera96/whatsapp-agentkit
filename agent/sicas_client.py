@@ -142,38 +142,41 @@ class SICASClient:
 
     async def get_policy_document_link(self, id_docto: int) -> list[dict]:
         """
-        Obtiene los archivos digitales asociados a una póliza.
+        Obtiene TODOS los archivos digitales de la carpeta de una póliza (DOC0000<IDDocto>).
         Cada registro tiene PathWWW (URL de descarga), FileName, Ext y SizeFile.
+
+        Usa /DigitalCenter/GetFiles y no GetFilesAdv: GetFilesAdv aplica la regla
+        "C. Digital - Configuración Documentos Link" de la agencia, que solo deja pasar
+        archivos llamados exactamente como el número de póliza (ej. "Caratula.pdf" o
+        "Poliza 1012767H Ale 2021.pdf" nunca regresaban). La carátula se elige después
+        en tools.elegir_caratula().
         """
         token = await self.get_fresh_token()
-        url = f"{self.base_url}/DigitalCenter/GetFilesAdv"
+        url = f"{self.base_url}/DigitalCenter/GetFiles"
         headers = {"Authorization": token}
         body = {
-            "Identity": "H02",   # H02 = Póliza
+            "FolderRead": 1,          # 1 = Storage (Centro Digital)
+            "Identity": "H02",        # H02 = Póliza
             "ValuePK": id_docto,
-            "URLSecurity": 0,    # 0 = URL directa sin seguridad adicional
+            "TypeReadBasic": "true",  # Solo archivos de la carpeta, respuesta en ListData
+            "URLSecurity": 0,         # 0 = URL directa
         }
-        logger.debug(f"[SICAS API] get_policy_document_link - URL: {url} | IDDocto={id_docto} | Identity=H02")
+        logger.debug(f"[SICAS API] get_policy_document_link - GetFiles | IDDocto={id_docto}")
         try:
-            async with httpx.AsyncClient(timeout=10) as client:
+            async with httpx.AsyncClient(timeout=15) as client:
                 response = await client.post(url, headers=headers, data=body)
                 response.raise_for_status()
                 data = response.json()
-                logger.debug(f"[SICAS API] get_policy_document_link - Respuesta: Sucess={data.get('Sucess')}")
                 if data.get("Sucess"):
-                    files = data.get("ListData", [])
-                    logger.info(
-                        f"[SICAS API] get_policy_document_link - IDDocto={id_docto} "
-                        f"retornó {len(files)} archivo(s)"
-                    )
+                    files = data.get("ListData") or []
+                    logger.info(f"[SICAS API] IDDocto={id_docto} tiene {len(files)} archivo(s) en el Centro Digital")
                     return files
-                else:
-                    logger.warning(
-                        f"[SICAS API] get_policy_document_link - Respuesta fallida para IDDocto={id_docto}: {data}"
-                    )
+                # "Directorio solicitado no existente" = la póliza no tiene carpeta digital
+                logger.warning(
+                    f"[SICAS API] GetFiles sin datos para IDDocto={id_docto}: {data.get('Error', '')}"
+                )
         except httpx.HTTPError as e:
-            logger.error("Error HTTP en get_policy_document_link (IDDocto=%s): %s", id_docto, e)
-        logger.warning(f"[SICAS API] get_policy_document_link - IDDocto={id_docto} retornó lista vacía")
+            logger.error("Error HTTP en get_policy_document_link (IDDocto=%s): %s", id_docto, type(e).__name__)
         return []
 
     async def descargar_archivo(self, url: str, max_bytes: int = 50 * 1024 * 1024) -> bytes | None:
