@@ -1,9 +1,14 @@
-fastapi>=0.104.0
-uvicorn[standard]>=0.24.0
-anthropic>=0.40.0
-httpx>=0.25.0
-python-dotenv>=1.0.0
-sqlalchemy[asyncio]>=2.0.0
-pyyaml>=6.0.1
-aiosqlite>=0.19.0
-python-multipart>=0.0.6
+# Versiones fijas: las tomadas de la imagen que funciona en Azure (wa-bot-test:pdf-20261201162851).
+# Con ">=" una imagen nueva instaló opentelemetry-api 1.46.0 y la telemetría de FastAPI
+# respondía 500 a todas las peticiones (get_logger cambió de firma). 4-dic-2026.
+fastapi==0.165.0
+uvicorn[standard]==0.55.0
+anthropic==2.16.0
+httpx==0.29.0
+python-dotenv==1.2.4
+sqlalchemy[asyncio]==2.1.9
+pyyaml==6.0.4
+aiosqlite==0.22.1
+python-multipart==0.0.34
+# Dependencia de FastAPI; 1.46.0 rompe fastapi/telemetry (TypeError en get_logger)
+opentelemetry-api==1.45.3
