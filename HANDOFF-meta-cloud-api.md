@@ -1,7 +1,9 @@
 # Handoff — Migración a Meta WhatsApp Cloud API
 
-> Última sesión: **30 de noviembre de 2026**, desde la PC Windows (anteriores: 26, 25, 20, 19, 15, 12 y 9 de nov; 18, 17, 9 y 2 de octubre)
-> Rama: `feat/meta-cloud-api` (en GitHub, último push `57ffcd0` el 30-nov, sin PR). Ya incluye `main` fusionado.
+> Última sesión: **3–4 de diciembre de 2026**, desde la PC Windows (anteriores: 1-dic, 30, 26, 25, 20, 19, 15, 12 y 9 de nov; 18, 17, 9 y 2 de octubre)
+> Rama: `feat/meta-cloud-api`. **`origin/main` ya contiene toda la rama** más el arreglo de documentos (`d0a144d`,
+> push del 3-dic); ya no hace falta PR. El push a GitHub se hace con la cuenta `sebasrivera96` (la activa de `gh`
+> en la PC Windows es la del trabajo y recibe 403).
 > Mac: worktree `.claude/worktrees/meta-cloud-api/`. PC Windows: la rama está en el checkout principal `C:\Src\whatsapp-agentkit` (§4.0)
 > Runbook de referencia: `guia-whatsapp-api-desde-cero.html` (en la raíz de la rama)
 
@@ -9,25 +11,29 @@
 
 ## 1. Dónde quedamos
 
-> **▶ Para retomar (sesión del 30-nov).** El bot funciona de punta a punta con el **número real**
+> **▶ Para retomar (sesión del 3–4 dic).** El bot funciona de punta a punta con el **número real**
 > (+52 81 2378 5486, Phone Number ID `1402192192987581`) en el ambiente de **pruebas de Azure** (revisión
-> `wa-bot-test--0000008`). El código ya es **solo Meta** (Whapi eliminado) y trae `main` fusionado.
+> `wa-bot-test--0000011`, imagen `wa-bot-test:getfiles-d0a144d`, desplegada el 4-dic). La Callback URL de Meta
+> **sigue apuntando a Azure** (verificado por API el 4-dic): Railway corre `d0a144d` pero no recibe mensajes. El código ya es **solo Meta** (Whapi eliminado) y trae `main` fusionado.
 > Requisitos técnicos del corte: ✅ PIN (ya no aplica, Meta lo retiró) y ✅ `META_VERIFY_TOKEN` rotado.
 > **Siguiente, en este orden:**
 > 1. **Aviso al asesor fuera de la ventana de 24 h (§5.6).** Crear la plantilla de utilidad en WhatsApp Manager
 >    (requiere método de pago) y cambiar `meta.py`/`main.py` para enviarla como `type: "template"`. Ojo: los
 >    parámetros de plantilla no admiten saltos de línea (error `131009`), y el mensaje al asesor hoy los trae.
-> 2. **Corte a Railway (§5.7):** cargar `META_ACCESS_TOKEN`, `META_PHONE_NUMBER_ID=1402192192987581`,
+> 2. **Corte a Railway (§5.7):** ✅ (3-dic) variables de Meta cargadas y `main` (`d0a144d`) desplegado y activo.
+>    **Falta:** apuntar la Callback URL a Railway y borrar `WHATSAPP_PROVIDER` y `WEBHOOK_SECRET`. Lista original: cargar `META_ACCESS_TOKEN`, `META_PHONE_NUMBER_ID=1402192192987581`,
 >    `META_VERIFY_TOKEN` (**el nuevo del `.env`**), `META_APP_SECRET`, Anthropic, SICAS, `AGENT_WHATSAPP_NUMBER`,
 >    `PUBLIC_URL` y `ENVIRONMENT=production`; **borrar** `WHATSAPP_PROVIDER`, `WEBHOOK_SECRET` y lo de Whapi; desplegar
 >    esta rama y apuntar la Callback URL a `https://whatsapp-agentkit-production-70dd.up.railway.app/webhook` (con el
 >    `curl`/script de §4; hay que reenviar los 10 campos suscritos). Sube los secretos leyendo el `.env` con
 >    python-dotenv, **nunca con el shell** (la contraseña de SICAS tiene `$`).
 > 3. **Abrir a clientes:** app de Meta en modo **Activo** (§5.4) y quitar/ampliar `NUMEROS_AUTORIZADOS` (§5.5).
-> 4. Abrir el PR de la rama (§5.10) y, después del corte, decidir si se apaga Azure (`az group delete`).
+> 4. ~~Abrir el PR de la rama~~ (ya está en `main`, §5.10). Después del corte, decidir si se apaga Azure (`az group delete`).
 >
 > **Pedidos del usuario (30-nov):** ✅ pólizas vencidas ya no salen como vigentes (§5.8.2, revisión `0000009`);
 > ✅ carátulas como PDF adjunto en vez del enlace largo de SICAS: desplegado y probado en WhatsApp el 1-dic (§5.8.1).
+> **Pedido del 3-dic:** ✅ el bot no encontraba carátulas cuyo archivo no se llama igual que la póliza: arreglado con
+> `GetFiles` (§5.8.3), revisión `0000011`. Falta probarlo por WhatsApp.
 >
 > Pendientes menores: `IDDocto=6230` sin archivos (investigación SICAS),
 > `main.py` registra "Respuesta enviada" aunque falle el envío (§5.8). `MIGRACION_META*.md` (planes de ago/sep, ya
@@ -547,6 +553,38 @@ o ISO), ordenar o separar vigentes y vencidas, y en `prompts.yaml` indicar que s
 `vigente: true` (y que las vencidas las mencione aparte solo si el cliente las pide). Agregar la fecha de hoy al system
 prompt también ayuda.
 
+### 5.8.3 Carátulas que no se llaman igual que la póliza — ✅ arreglado y desplegado en Azure (3–4 dic)
+
+**Síntoma (3-dic):** con Alejandra Rivera (IDCli=212) el bot solo envió 1 de 4 carátulas (9085AD02) y dijo que las
+otras no tenían documento, aunque en el Centro Digital de SICAS sí están.
+
+**Causa:** `SICASClient.get_policy_document_link` usaba `/DigitalCenter/GetFilesAdv`. Según `Servicios REST.pdf`
+(págs. 41-42), ese método aplica la regla de la agencia **"C. Digital - Configuración Documentos Link"**, configurada
+en "Número de Documento": solo regresa archivos llamados **exactamente** como la póliza. No es un error de la API.
+(`Catalogos_PRIV.xlsx` solo es un catálogo de campos; no documenta el Centro Digital.)
+
+**Arreglo (commit `d0a144d`):**
+- `sicas_client.py`: usa `/DigitalCenter/GetFiles` con `FolderRead=1, Identity=H02, ValuePK=IDDocto,
+  TypeReadBasic=true`, que regresa la carpeta completa `DOC0000<IDDocto>`.
+- `tools.py`: `elegir_caratula()` escoge el PDF por nombre (igual a la póliza > "carátula" > número sin "/año" +
+  "póliza" > número > "póliza"; descarta endoso, comprobante, pago, credencial, tabla...). Si no hay pista, no adivina.
+- `obtener_documento` envía solo la carátula y devuelve `otros_archivos` (enviables) y `no_enviables` (.zip, .xml,
+  imágenes). Acepta `archivo` para mandar otro documento de la póliza si el cliente lo pide.
+- Pruebas sin red: `python tests/test_documentos.py` (12 pruebas).
+
+**Probado contra SICAS (solo lectura):** 9085AD02 → `9085AD02.pdf`; 1012767H/2026 → `Poliza 1012767H Ale 2021.pdf`;
+RCGE419 → `Caratula.pdf`; VI0002935835 solo tiene `VI0002935835 (2).zip` y el bot avisa que lo pida al asesor.
+
+**Descartado:** renombrar archivos por API. No hay endpoint para renombrar, mover ni borrar (solo `UploadFront` y
+`UploadFiles`, que crearían copias), y los números con "/" no pueden ser nombre de archivo.
+
+**Despliegue:** Railway (`main`, 3-dic) y Azure revisión `wa-bot-test--0000011`, imagen
+`cabf549cf279acr.azurecr.io/wa-bot-test:getfiles-d0a144d` (4-dic, 100% del tráfico; la `0000010` quedó con 0% por si
+hay que regresar).
+
+**Pendiente:** probarlo por WhatsApp; confirmar con el usuario si para 1012767H/2026 la carátula correcta es la de 2021
+o `Duplicado de poliza.pdf`. Opcional: pasar a `URLSecurity=2` + `GetContentFile` para no depender de URLs directas.
+
 ### 5.9 Idea para después del corte: que el asesor conteste desde el número del bot
 
 Con Meta, el número del bot no se puede usar en la app de WhatsApp. Hoy el asesor atiende desde su propio número tras la escalación, y eso basta. Un conocido usa un panel propio (PWA) para responder a mano desde el número del bot; **se decidió no hacerlo por ahora** (18-oct).
@@ -563,7 +601,8 @@ Opciones, de menor a mayor esfuerzo:
 
 ### 5.10 Cerrar la rama
 
-- ✅ (15-nov) Rama subida con `git push -u origin feat/meta-cloud-api`. Abre el PR cuando 5.1–5.7 estén listos (`~/.local/bin/gh pr create`).
+- ✅ (15-nov) Rama subida con `git push -u origin feat/meta-cloud-api`.
+- ✅ (3-dic) `main` avanzado por fast-forward hasta `d0a144d` (toda la rama + arreglo de documentos) y subido a GitHub. Ya no hace falta PR.
 - Cuando ya no se use, borra el worktree con `git worktree remove .claude/worktrees/meta-cloud-api`.
 
 ---
