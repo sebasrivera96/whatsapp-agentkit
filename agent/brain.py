@@ -28,14 +28,24 @@ client = AsyncAnthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
 
 
 def _cargar_system_prompt() -> str:
-    """Lee el system prompt desde config/prompts.yaml."""
+    """Lee el system prompt desde config/prompts.yaml y le agrega el menú de acciones."""
     try:
         with open("config/prompts.yaml", "r", encoding="utf-8") as f:
             config = yaml.safe_load(f) or {}
-            return config.get("system_prompt", "Eres un asistente útil. Responde en español.")
     except FileNotFoundError:
         logger.error("config/prompts.yaml no encontrado")
         return "Eres un asistente útil. Responde en español."
+
+    system = config.get("system_prompt", "Eres un asistente útil. Responde en español.")
+    menu = (config.get("menu_acciones") or "").strip()
+    if menu:
+        system += f"\n\n## Menú de acciones\n{menu}"
+    return system
+
+
+def obtener_menu_acciones() -> str:
+    """Retorna el menú numerado de acciones definido en prompts.yaml ("" si no existe)."""
+    return (_cargar_mensaje("menu_acciones", "") or "").strip()
 
 
 def _cargar_mensaje(clave: str, default: str) -> str:

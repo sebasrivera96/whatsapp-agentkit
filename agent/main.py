@@ -17,7 +17,7 @@ from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from dotenv import load_dotenv
 
-from agent.brain import generar_respuesta, _cargar_mensaje
+from agent.brain import generar_respuesta, _cargar_mensaje, obtener_menu_acciones
 from agent.memory import inicializar_db
 from agent.conversation_manager import ConversationManager
 from agent.providers import obtener_proveedor
@@ -304,6 +304,9 @@ async def webhook_handler(request: Request):
                         "Mientras tanto, he iniciado una nueva sesión para que pueda realizar otra consulta. "
                         "¿En qué le puedo ayudar?"
                     )
+                    menu = obtener_menu_acciones()
+                    if menu:
+                        reopen_msg += f"\n\n{menu}\n\nResponda con el número de la opción o cuénteme su solicitud."
                     await proveedor.enviar_mensaje(msg.telefono, reopen_msg)
 
             # Agregar mensaje del usuario al historial
