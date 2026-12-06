@@ -299,10 +299,11 @@ async def webhook_handler(request: Request):
                     conversation_manager.reset(numero_limpio)
                     state = conversation_manager.get_or_create(numero_limpio)
                     state.chat_id = msg.telefono
+                    # Sin menú aquí: este mismo mensaje llega a Claude como el primero de
+                    # la nueva sesión, y su respuesta ya muestra el menú si hace falta.
                     reopen_msg = (
                         "Su asesor ha sido notificado sobre su consulta anterior. "
-                        "Mientras tanto, he iniciado una nueva sesión para que pueda realizar otra consulta. "
-                        "¿En qué le puedo ayudar?"
+                        "Mientras tanto, he iniciado una nueva sesión para que pueda realizar otra consulta."
                     )
                     await proveedor.enviar_mensaje(msg.telefono, reopen_msg)
 

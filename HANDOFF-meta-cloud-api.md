@@ -13,7 +13,8 @@
 
 > **▶ Para retomar (sesión del 3–4 dic).** El bot funciona de punta a punta con el **número real**
 > (+52 81 2378 5486, Phone Number ID `1402192192987581`) en el ambiente de **pruebas de Azure** (revisión
-> `wa-bot-test--0000011`, imagen `wa-bot-test:getfiles-d0a144d`, desplegada el 4-dic). La Callback URL de Meta
+> `wa-bot-test--0000013`, imagen `wa-bot-test:getfiles-pinned`, desplegada el 4-dic; la `0000011` respondía 500,
+> ver §5.8.3). La Callback URL de Meta
 > **sigue apuntando a Azure** (verificado por API el 4-dic): Railway corre `d0a144d` pero no recibe mensajes. El código ya es **solo Meta** (Whapi eliminado) y trae `main` fusionado.
 > Requisitos técnicos del corte: ✅ PIN (ya no aplica, Meta lo retiró) y ✅ `META_VERIFY_TOKEN` rotado.
 > **Siguiente, en este orden:**
@@ -33,7 +34,7 @@
 > **Pedidos del usuario (30-nov):** ✅ pólizas vencidas ya no salen como vigentes (§5.8.2, revisión `0000009`);
 > ✅ carátulas como PDF adjunto en vez del enlace largo de SICAS: desplegado y probado en WhatsApp el 1-dic (§5.8.1).
 > **Pedido del 3-dic:** ✅ el bot no encontraba carátulas cuyo archivo no se llama igual que la póliza: arreglado con
-> `GetFiles` (§5.8.3), revisión `0000011`. Falta probarlo por WhatsApp.
+> `GetFiles` (§5.8.3), revisión `0000013`. Falta probarlo por WhatsApp.
 >
 > Pendientes menores: `IDDocto=6230` sin archivos (investigación SICAS),
 > `main.py` registra "Respuesta enviada" aunque falle el envío (§5.8). `MIGRACION_META*.md` (planes de ago/sep, ya
@@ -578,9 +579,17 @@ RCGE419 → `Caratula.pdf`; VI0002935835 solo tiene `VI0002935835 (2).zip` y el 
 **Descartado:** renombrar archivos por API. No hay endpoint para renombrar, mover ni borrar (solo `UploadFront` y
 `UploadFiles`, que crearían copias), y los números con "/" no pueden ser nombre de archivo.
 
-**Despliegue:** Railway (`main`, 3-dic) y Azure revisión `wa-bot-test--0000011`, imagen
-`cabf549cf279acr.azurecr.io/wa-bot-test:getfiles-d0a144d` (4-dic, 100% del tráfico; la `0000010` quedó con 0% por si
-hay que regresar).
+**Despliegue:** Railway (`main`, 3-dic) y Azure revisión **`wa-bot-test--0000013`**, imagen
+`cabf549cf279acr.azurecr.io/wa-bot-test:getfiles-pinned` (4-dic).
+
+**⚠️ Incidente (4-dic):** la primera imagen (`getfiles-d0a144d`, revisión `0000011`) respondía **500 a todo**
+(webhook incluido) y el bot dejó de contestar ~15 min. Causa: `requirements.txt` usaba `>=` y el build instaló
+`opentelemetry-api` 1.46.0 (recién publicado), que cambió la firma de `get_logger()`; la telemetría de FastAPI
+truena con `TypeError` en cada petición. Se regresó a la imagen anterior (revisión `0000012`) y luego se fijaron
+las versiones exactas de la imagen buena (`fastapi==0.165.0`, `opentelemetry-api==1.45.3`, etc.). La app está en
+modo de **una sola revisión**: no se puede repartir tráfico; para regresar, `az containerapp update --image <tag anterior>`.
+Antes de desplegar, probar la imagen en ACR: `az acr run -r cabf549cf279acr --cmd "<imagen> python -c ..." /dev/null`
+con `TestClient(app).get('/')` (debe dar 200).
 
 **Pendiente:** probarlo por WhatsApp; confirmar con el usuario si para 1012767H/2026 la carátula correcta es la de 2021
 o `Duplicado de poliza.pdf`. Opcional: pasar a `URLSecurity=2` + `GetContentFile` para no depender de URLs directas.
