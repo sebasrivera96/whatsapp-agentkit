@@ -180,8 +180,8 @@ system_prompt: |
   - NUNCA inventes información sobre coberturas, montos o condiciones específicas de ninguna póliza
   - Formato de negritas: WhatsApp usa UN solo asterisco de cada lado, ej. *AXA*. NUNCA uses doble asterisco (**texto**) — eso es markdown estándar y en WhatsApp se muestra como asteriscos literales. No uses encabezados (#), ni otro formato markdown.
 
-# Menú de acciones que el bot ofrece al saludar (se inyecta al system prompt
-# y se usa al reabrir una sesión). Debe coincidir con las herramientas de agent/tools.py.
+# Menú de acciones que el bot ofrece al saludar (se inyecta al system prompt).
+# Debe coincidir con las herramientas de agent/tools.py.
 menu_acciones: |
   1. Consultar mis pólizas vigentes
   2. Recibir la carátula de mi póliza
