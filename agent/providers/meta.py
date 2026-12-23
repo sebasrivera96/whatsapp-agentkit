@@ -26,6 +26,9 @@ def normalizar_numero_mx(telefono: str) -> str:
     return numero
 
 
+# Eventos que llegan como mensaje pero no esperan respuesta
+_TIPOS_SIN_RESPUESTA = {"reaction", "system", "ephemeral", "request_welcome"}
+
 # Tipos de documento que la Cloud API acepta (límite: 100 MB por archivo)
 _TIPOS_DOCUMENTO = {
     "pdf": "application/pdf",
@@ -99,7 +102,10 @@ class ProveedorMeta(ProveedorWhatsApp):
         return hmac.compare_digest(firma, esperada)
 
     async def parsear_webhook(self, request: Request) -> list[MensajeEntrante]:
-        """Parsea el payload anidado de Meta Cloud API. Ignora 'statuses' (entregado/leído)."""
+        """
+        Parsea el payload anidado de Meta Cloud API. Los mensajes que no son de texto
+        (audio, foto, archivo...) salen con texto vacío y su tipo, para poder contestarlos.
+        """
         body = await request.json()
         mensajes = []
         for entry in body.get("entry", []):
@@ -115,15 +121,67 @@ class ProveedorMeta(ProveedorWhatsApp):
                         interactivo = msg.get("interactive", {})
                         respuesta = interactivo.get("button_reply") or interactivo.get("list_reply") or {}
                         texto = respuesta.get("title", "")
-                    else:
-                        logger.info(f"Mensaje tipo '{tipo}' de {msg.get('from')} ignorado (solo se procesa texto)")
+                    elif tipo in _TIPOS_SIN_RESPUESTA:
                         continue
+                    else:
+                        texto = ""
                     mensajes.append(MensajeEntrante(
                         telefono=msg.get("from", ""),
                         texto=texto,
                         mensaje_id=msg.get("id", ""),
+                        tipo=tipo or "",
                     ))
         return mensajes
+
+    async def parsear_fallos_entrega(self, request: Request) -> list[str]:
+        """
+        IDs de mensajes con status 'failed'. Meta responde 200 al enviar y avisa del
+        fallo después (p. ej. 131047: fuera de la ventana de 24 h).
+        """
+        body = await request.json()
+        fallidos = []
+        for entry in body.get("entry", []):
+            for change in entry.get("changes", []):
+                for st in change.get("value", {}).get("statuses", []):
+                    if st.get("status") == "failed":
+                        codigos = [e.get("code") for e in st.get("errors", [])]
+                        logger.error(f"Meta no entregó el mensaje {st.get('id')}: códigos {codigos}")
+                        fallidos.append(st.get("id", ""))
+        return fallidos
+
+    async def enviar_aviso_asesor(self, telefono: str, cliente: str, detalle: str) -> str | None:
+        """
+        Avisa al asesor. Con META_PLANTILLA_ASESOR usa esa plantilla, que se entrega aunque
+        el asesor no haya escrito en 24 h; sin ella manda texto, que solo llega dentro de la ventana.
+        La plantilla lleva dos parámetros: {{1}} teléfono del cliente y {{2}} detalle.
+        """
+        if not self.access_token or not self.phone_number_id:
+            logger.warning("META_ACCESS_TOKEN o META_PHONE_NUMBER_ID no configurados")
+            return None
+        payload = {"messaging_product": "whatsapp", "to": normalizar_numero_mx(telefono)}
+        plantilla = os.getenv("META_PLANTILLA_ASESOR", "")
+        if plantilla:
+            # Los parámetros no admiten saltos de línea ni espacios repetidos (error 131009)
+            parametros = [cliente, " ".join(detalle.split())[:900]]
+            payload["type"] = "template"
+            payload["template"] = {
+                "name": plantilla,
+                "language": {"code": os.getenv("META_PLANTILLA_IDIOMA") or "es_MX"},
+                "components": [{
+                    "type": "body",
+                    "parameters": [{"type": "text", "text": p} for p in parametros],
+                }],
+            }
+        else:
+            payload["type"] = "text"
+            payload["text"] = {"body": f"📞 Cliente: {cliente}\n{detalle}"[:_MAX_TEXTO]}
+        url = f"https://graph.facebook.com/{self.api_version}/{self.phone_number_id}/messages"
+        async with httpx.AsyncClient(timeout=10) as client:
+            r = await client.post(url, json=payload, headers={"Authorization": f"Bearer {self.access_token}"})
+        if r.status_code != 200:
+            logger.error(f"Error Meta al avisar al asesor: {r.status_code} — {r.text}")
+            return None
+        return r.json()["messages"][0]["id"]
 
     async def enviar_mensaje(self, telefono: str, mensaje: str) -> bool:
         """Envía mensaje via Meta WhatsApp Cloud API."""

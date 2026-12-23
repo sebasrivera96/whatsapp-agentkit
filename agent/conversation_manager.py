@@ -36,9 +36,21 @@ class ConversationState:
         self.warning_sent = False
 
     def trim_to_window(self, max_messages: int = 20):
-        """Mantiene a lo sumo max_messages, preservando pares completos."""
-        if len(self.messages) > max_messages:
-            self.messages = self.messages[-max_messages:]
+        """
+        Recorta el historial a max_messages, empezando siempre en un mensaje del cliente.
+        Cortar en otro punto dejaría un tool_result sin su tool_use y Claude rechazaría
+        el historial. Si el turno actual ya supera el máximo, se conserva completo.
+        """
+        if len(self.messages) <= max_messages:
+            return
+        inicios = [
+            i for i, m in enumerate(self.messages)
+            if m["role"] == "user" and isinstance(m["content"], str)
+        ]
+        if not inicios:
+            return
+        minimo = len(self.messages) - max_messages
+        self.messages = self.messages[next((i for i in inicios if i >= minimo), inicios[-1]):]
 
 
 class ConversationManager:

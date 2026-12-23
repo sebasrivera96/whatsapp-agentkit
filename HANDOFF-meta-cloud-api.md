@@ -11,6 +11,13 @@
 
 ## 1. Dónde quedamos
 
+> **▶▶ Actualización del 23-dic (manda sobre lo de abajo).** Verificado: Railway corre `c535aee` (con menú); Azure sigue en
+> `0000013` (**sin** menú) y es quien recibe el webhook. Meta reporta error de pago `141006` en la WABA, que bloquea los
+> mensajes iniciados por el negocio (plantillas). Arreglos previos al piloto hechos (§5.11), **sin desplegar**.
+> **Siguiente:** (1) fusionar y desplegar en Railway; (2) corte del webhook (§5.7) y prueba por WhatsApp; (3) método de
+> pago y plantilla (§5.11); (4) app en modo Activo (§5.4) y números del piloto en `NUMEROS_AUTORIZADOS`. Mientras no haya
+> plantilla, el asesor debe escribirle al bot al menos cada 24 h para recibir los avisos.
+>
 > **▶ Para retomar (sesión del 3–4 dic).** El bot funciona de punta a punta con el **número real**
 > (+52 81 2378 5486, Phone Number ID `1402192192987581`) en el ambiente de **pruebas de Azure** (revisión
 > `wa-bot-test--0000013`, imagen `wa-bot-test:getfiles-pinned`, desplegada el 4-dic; la `0000011` respondía 500,
@@ -613,6 +620,27 @@ Opciones, de menor a mayor esfuerzo:
 - ✅ (15-nov) Rama subida con `git push -u origin feat/meta-cloud-api`.
 - ✅ (3-dic) `main` avanzado por fast-forward hasta `d0a144d` (toda la rama + arreglo de documentos) y subido a GitHub. Ya no hace falta PR.
 - Cuando ya no se use, borra el worktree con `git worktree remove .claude/worktrees/meta-cloud-api`.
+
+---
+
+### 5.11 Arreglos previos al piloto (23-dic) — código listo, sin desplegar
+
+- `/admin/*` exige el encabezado `X-Admin-Token` igual a `ADMIN_TOKEN`. Sin esa variable quedan deshabilitados (401).
+- Audios, fotos, archivos, etc. reciben un aviso de "solo leo texto" (máximo uno por minuto por cliente).
+- Si el aviso al asesor falla, el cliente lo sabe y el bot sigue atendiendo. Cubre el rechazo inmediato y el status
+  `failed` que Meta manda después (p. ej. `131047`, fuera de 24 h). El registro de avisos vive en memoria.
+- El recorte del historial y las escalaciones ya no dejan `tool_use`/`tool_result` sueltos, que Claude rechaza.
+- El log ya no dice "Respuesta enviada" si el envío falló.
+- Pruebas sin red: `python tests/test_piloto.py`.
+
+**Plantilla por crear** en WhatsApp Manager (requiere método de pago): categoría *Utilidad*, idioma *Español (MEX)*,
+nombre `aviso_asesor`, con este cuerpo:
+
+> El cliente {{1}} necesita atención de un asesor. Detalle: {{2}}. Por favor comuníquese con el cliente lo antes posible.
+
+Ya aprobada, definir `META_PLANTILLA_ASESOR=aviso_asesor` en el hosting (`META_PLANTILLA_IDIOMA` es `es_MX` por defecto).
+
+**Antes de la apertura general:** validar la fecha de nacimiento en el código; hoy depende solo del prompt.
 
 ---
 

@@ -15,8 +15,9 @@ from fastapi import Request
 class MensajeEntrante:
     """Mensaje normalizado — mismo formato sin importar el proveedor."""
     telefono: str       # Número del remitente
-    texto: str          # Contenido del mensaje
+    texto: str          # Contenido del mensaje ("" si no es de texto)
     mensaje_id: str     # ID único del mensaje
+    tipo: str = "text"  # "text", "audio", "image", "document"...
 
 
 class ProveedorWhatsApp(ABC):
@@ -38,6 +39,14 @@ class ProveedorWhatsApp(ABC):
         Por defecto no está soportado: el llamador debe mandar el enlace como respaldo.
         """
         return False
+
+    async def enviar_aviso_asesor(self, telefono: str, cliente: str, detalle: str) -> str | None:
+        """Avisa al asesor que un cliente lo necesita. Retorna el ID del mensaje o None si falló."""
+        return None
+
+    async def parsear_fallos_entrega(self, request: Request) -> list[str]:
+        """IDs de mensajes que el proveedor aceptó pero después no pudo entregar."""
+        return []
 
     async def validar_webhook(self, request: Request) -> dict | int | str | None:
         """Verificación GET del webhook. Retorna la respuesta o None si no aplica."""

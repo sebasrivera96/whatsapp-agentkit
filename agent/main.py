@@ -8,11 +8,12 @@ La IA usa tool-use para consultar pólizas en SICAS y escalar a asesores cuando 
 """
 
 import os
+import hmac
 import time
 import asyncio
 import logging
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from dotenv import load_dotenv
@@ -142,6 +143,25 @@ PAUSED_MSG = (
     "Si tiene alguna urgencia médica, contacte directamente a su aseguradora."
 )
 
+# Respuesta a audios, fotos, archivos, etc.: el bot solo entiende texto
+NO_TEXTO_MSG = (
+    "Por ahora solo puedo leer mensajes de texto, así que no pude revisar lo que envió. "
+    "¿Me podría escribir en qué le puedo ayudar?"
+)
+# Un álbum llega como varios mensajes: se contesta una sola vez por minuto
+_avisos_no_texto: dict[str, float] = {}
+_NO_TEXTO_INTERVALO = 60
+
+# Cuando el aviso al asesor no se pudo entregar: no prometer que lo van a contactar
+AVISO_FALLIDO_MSG = (
+    "Lamento informarle que no pude avisar a su asesor. "
+    "Por favor comuníquese directamente con su asesor. "
+    "Si tiene una urgencia médica, contacte directamente a su aseguradora."
+)
+# Avisos enviados al asesor: ID del mensaje → (teléfono del cliente, hora)
+_avisos_asesor: dict[str, tuple[str, float]] = {}
+_AVISOS_TTL = 86400
+
 # Gestor de conversaciones en memoria (un estado por número de teléfono)
 conversation_manager = ConversationManager()
 
@@ -233,6 +253,58 @@ async def _enviar_documentos_pendientes(state, telefono: str):
             )
 
 
+async def _avisar_asesor(telefono: str, detalle: str) -> bool:
+    """Avisa al asesor y recuerda el envío por si Meta reporta después que no lo entregó."""
+    if not AGENT_WHATSAPP_NUMBER:
+        logger.error("AGENT_WHATSAPP_NUMBER no configurado: no se pudo avisar al asesor")
+        return False
+    try:
+        aviso_id = await proveedor.enviar_aviso_asesor(AGENT_WHATSAPP_NUMBER, telefono, detalle)
+    except Exception as e:
+        logger.error(f"Error al avisar al asesor: {type(e).__name__}")
+        return False
+    if not aviso_id:
+        return False
+    ahora = time.time()
+    for k in [k for k, (_, ts) in _avisos_asesor.items() if ahora - ts > _AVISOS_TTL]:
+        del _avisos_asesor[k]
+    _avisos_asesor[aviso_id] = (telefono, ahora)
+    return True
+
+
+def _reanudar_sin_asesor(state):
+    """El asesor no recibió el aviso: el bot sigue atendiendo y Claude lo sabe."""
+    state.mode = "ai"
+    state.last_activity = time.time()
+    state.messages.append({"role": "assistant", "content": AVISO_FALLIDO_MSG})
+
+
+async def _atender_fallos_entrega(request: Request):
+    """Si un aviso al asesor no se entregó, se lo dice al cliente que lo esperaba."""
+    for mensaje_id in await proveedor.parsear_fallos_entrega(request):
+        telefono, _ = _avisos_asesor.pop(mensaje_id, (None, 0))
+        if not telefono:
+            continue
+        state = conversation_manager.get_or_create(telefono)
+        if state.mode == "paused":
+            state.chat_id = telefono
+            _reanudar_sin_asesor(state)
+        await proveedor.enviar_mensaje(telefono, AVISO_FALLIDO_MSG)
+
+
+async def _responder_no_texto(telefono: str):
+    """Avisa que el bot solo entiende texto, sin alterar el modo de la conversación."""
+    ahora = time.time()
+    state = conversation_manager.get_or_create(telefono)
+    state.chat_id = telefono
+    state.last_activity = ahora
+    state.warning_sent = False
+    if ahora - _avisos_no_texto.get(telefono, 0) < _NO_TEXTO_INTERVALO:
+        return
+    _avisos_no_texto[telefono] = ahora
+    await proveedor.enviar_mensaje(telefono, NO_TEXTO_MSG)
+
+
 @app.post("/webhook")
 async def webhook_handler(request: Request):
     """
@@ -252,13 +324,15 @@ async def webhook_handler(request: Request):
         logger.error(f"Error al parsear webhook: {e}")
         return {"status": "ignored", "reason": "parse_error"}
 
+    try:
+        await _atender_fallos_entrega(request)
+    except Exception as e:
+        logger.error(f"Error al atender fallos de entrega: {e}")
+
     for msg in mensajes:
         # Un error en un mensaje no debe abortar el resto del lote ni provocar
         # un 500 que dispare reintentos del proveedor sobre todo el batch.
         try:
-            if not msg.texto:
-                continue
-
             # Reintento del proveedor sobre un mensaje ya atendido
             if _ya_procesado(msg.mensaje_id):
                 logger.debug(f"Ignorado (duplicado): {msg.mensaje_id}")
@@ -270,6 +344,11 @@ async def webhook_handler(request: Request):
             # Verificar lista blanca
             if numero_limpio not in NUMEROS_AUTORIZADOS:
                 logger.info(f"Número no autorizado ignorado: {msg.telefono}")
+                continue
+
+            if not msg.texto:
+                logger.info(f"Mensaje tipo '{msg.tipo}' de {msg.telefono} (solo se procesa texto)")
+                await _responder_no_texto(numero_limpio)
                 continue
 
             # El texto puede traer datos personales (p. ej. fecha de nacimiento): solo en debug
@@ -314,15 +393,19 @@ async def webhook_handler(request: Request):
             respuesta, msg_asesor = await generar_respuesta(state, FORM_URLS)
 
             # Notificar al asesor si hubo escalación
-            if msg_asesor and AGENT_WHATSAPP_NUMBER:
-                notif_asesor = f"📞 Cliente: {msg.telefono}\n{msg_asesor}"
-                await proveedor.enviar_mensaje(AGENT_WHATSAPP_NUMBER, notif_asesor)
-                logger.info(f"Asesor notificado ({AGENT_WHATSAPP_NUMBER})")
+            if msg_asesor:
                 logger.debug(f"Aviso al asesor: {msg_asesor}")
+                if await _avisar_asesor(msg.telefono, msg_asesor):
+                    logger.info(f"Aviso al asesor aceptado por Meta ({AGENT_WHATSAPP_NUMBER})")
+                else:
+                    respuesta = AVISO_FALLIDO_MSG
+                    _reanudar_sin_asesor(state)
 
             # Enviar respuesta al cliente
-            await proveedor.enviar_mensaje(msg.telefono, respuesta)
-            logger.info(f"Respuesta enviada a {msg.telefono} ({len(respuesta)} caracteres)")
+            if await proveedor.enviar_mensaje(msg.telefono, respuesta):
+                logger.info(f"Respuesta enviada a {msg.telefono} ({len(respuesta)} caracteres)")
+            else:
+                logger.error(f"No se pudo enviar la respuesta a {msg.telefono}")
             logger.debug(f"Respuesta a {msg.telefono}: {respuesta}")
 
             # Carátulas que obtener_documento dejó en cola: van como adjuntos
@@ -341,7 +424,14 @@ async def webhook_handler(request: Request):
 
 # ── Endpoints administrativos ─────────────────────────────────────────────────
 
-@app.post("/admin/reset/{phone}")
+def _exigir_admin(x_admin_token: str = Header(default="")):
+    """Exige el encabezado X-Admin-Token. Sin ADMIN_TOKEN definido, nadie entra."""
+    esperado = os.getenv("ADMIN_TOKEN", "")
+    if not esperado or not hmac.compare_digest(x_admin_token.encode(), esperado.encode()):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+
+@app.post("/admin/reset/{phone}", dependencies=[Depends(_exigir_admin)])
 async def admin_reset(phone: str):
     """Borra el estado de conversación de un número (reinicio completo)."""
     conversation_manager.reset(phone)
@@ -349,7 +439,7 @@ async def admin_reset(phone: str):
     return {"status": "ok", "phone": phone, "action": "reset"}
 
 
-@app.post("/admin/unpause/{phone}")
+@app.post("/admin/unpause/{phone}", dependencies=[Depends(_exigir_admin)])
 async def admin_unpause(phone: str):
     """Reactiva el bot para un número que estaba pausado (post-escalación)."""
     conversation_manager.set_mode(phone, "ai")

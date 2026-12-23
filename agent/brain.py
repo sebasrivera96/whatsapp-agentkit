@@ -135,6 +135,7 @@ async def generar_respuesta(
 
         if response.stop_reason == "tool_use":
             tool_results = []
+            salida = None  # respuesta final si una herramienta termina el turno
 
             for block in response.content:
                 if block.type != "tool_use":
@@ -164,18 +165,21 @@ async def generar_respuesta(
                     }
                     logger.info("Cliente verificado, IDCli=%s", block.input.get("id_cli"))
 
-                # Escalación: pausar bot, retornar inmediatamente
+                # Escalación: pausar bot y terminar el turno
                 if block.name == "notificar_agente":
                     state.mode = "paused"
-                    return result["mensaje_cliente"], result.get("mensaje_agente")
+                    salida = result["mensaje_cliente"], result.get("mensaje_agente")
 
                 # Cierre de sesión: marcar como closed, retornar despedida de Claude
-                if block.name == "cerrar_sesion":
+                if block.name == "cerrar_sesion" and salida is None:
                     state.mode = "closed"
                     texto_despedida = _extract_text(response.content)
-                    return texto_despedida or result["mensaje_cliente"], None
+                    salida = texto_despedida or result["mensaje_cliente"], None
 
+            # Se guarda antes de terminar: un tool_use sin resultado invalida el historial
             state.messages.append({"role": "user", "content": tool_results})
+            if salida:
+                return salida
 
     logger.warning("Loop agentic alcanzó el límite de iteraciones para %s", state.phone)
     return "Lo siento, no pude procesar su solicitud en este momento. Por favor intente de nuevo.", None
